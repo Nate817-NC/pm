@@ -19,6 +19,8 @@ Store the database at `/data/pm.sqlite3` in a named Docker volume so replacing t
 
 Use SQLite `PRAGMA user_version` for schema versioning. A new database starts at version 0; initialization creates schema version 1 and seeds the MVP user, their board, and fixed columns atomically. If initialization fails, roll back and report the error. If the database has a newer unsupported version, stop startup with an explicit error rather than silently changing or resetting it. Future schema changes should be numbered, forward-only migrations; do not drop or recreate user data as a migration shortcut.
 
+Open and close a SQLite connection per request, enable foreign keys, and use a five-second busy timeout. Set `check_same_thread=False` because FastAPI may finalize a synchronous yielded dependency on a different worker thread from the one that created it; connections are not shared across requests.
+
 ## Transactions and ordering
 
 Use a transaction for each board mutation. When moving a card, update the source and destination ordering in the same transaction so the card cannot be left missing or duplicated. Because `(column_id, position)` is unique, reorder through temporary positions or another collision-safe two-phase update, then compact the resulting positions to `0..n-1`. Keep card positions contiguous after create, move, and delete.

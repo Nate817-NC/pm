@@ -71,7 +71,6 @@
 
 ### Checklist
 
-- [ ] Configure Next.js to build a static export suitable for FastAPI to serve.
 - [x] Configure Next.js to build a static export suitable for FastAPI to serve.
 - [x] Remove assumptions that require a separate Next.js runtime.
 - [x] Integrate the existing demo board at `/`.
@@ -168,7 +167,13 @@
 - [x] A concrete JSON database schema exists in `docs/`.
 - [x] The approach is documented with clear table relationships and MVP limits.
 - [x] The schema supports the intended API operations without speculative features.
-- The user explicitly approves the schema before Part 6.
+- [x] The user explicitly approves the schema before Part 6.
+
+### Approved design decisions
+
+- The schema and its migration, ordering, transaction, and ownership rules are documented in [DATABASE.md](./DATABASE.md) and [database-schema.json](./database-schema.json).
+- The MVP login remains hardcoded; the database stores a user identity but not the hardcoded password.
+- Store SQLite data in the named Docker volume, version the schema with `PRAGMA user_version`, and use forward-only migrations without resetting user data.
 
 ## Part 6: Backend
 
@@ -182,6 +187,12 @@
 - [x] Add API routes to create, edit, delete, move, and reorder cards.
 - [x] Apply user ownership checks to every board mutation.
 - [x] Return consistent JSON errors for validation, not-found, and unauthorized states.
+
+### Implementation decisions
+
+- Open one SQLite connection per request, enforce foreign keys, and use a five-second busy timeout. Connections are not shared across requests.
+- Disable SQLite's same-thread restriction because FastAPI may set up and finalize a synchronous yielded dependency on different worker threads.
+- Keep each board mutation transactional and preserve contiguous card positions when creating, moving, reordering, or deleting cards.
 
 ### Unit tests
 
@@ -220,6 +231,12 @@
 - [x] Refresh or reconcile local state after successful mutations.
 - [x] Remove browser local storage as the source of truth once backend persistence is active; retain a one-time migration for existing local boards.
 - [x] Ensure drag operations call the backend and correctly handle failures.
+
+### Implementation decisions
+
+- The backend is authoritative. The frontend does not optimistically replace board state; after a successful mutation it reloads the board, and after a failed mutation it attempts reconciliation while showing an error.
+- Serialize mutations within each browser instance so later operations use the most recently fetched board. Show pending status without blocking the board.
+- Read browser storage only to migrate a legacy board. Import it transactionally only when the backend board has no cards; if the backend already has cards, keep it authoritative and do not merge. Remove the legacy storage key after a successful import.
 
 ### Unit tests
 
