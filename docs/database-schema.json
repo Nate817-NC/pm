@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "dialect": "SQLite",
   "database_file": "/data/pm.sqlite3",
   "connection_pragmas": [
@@ -8,8 +8,8 @@
   ],
   "migration": {
     "version_source": "PRAGMA user_version",
-    "initial_version": 1,
-    "version_zero_action": "Create the tables and indexes below, seed the MVP user, board, and five fixed columns in one transaction, then set user_version to 1.",
+    "initial_version": 2,
+    "version_zero_action": "Create the board tables, seed the MVP user, board, and five fixed columns, create conversation tables, then set user_version to 2.",
     "unsupported_version_action": "Stop application startup with an explicit error."
   },
   "tables": [
@@ -32,6 +32,16 @@
       "name": "cards",
       "purpose": "Cards belong to one board column and have a deterministic integer order within that column.",
       "create_sql": "CREATE TABLE cards (\n  id TEXT PRIMARY KEY NOT NULL,\n  column_id TEXT NOT NULL REFERENCES board_columns(id) ON DELETE CASCADE,\n  title TEXT NOT NULL CHECK (length(trim(title)) > 0),\n  details TEXT NOT NULL DEFAULT '',\n  position INTEGER NOT NULL CHECK (position >= 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  UNIQUE (column_id, position)\n);"
+    },
+    {
+      "name": "conversations",
+      "purpose": "One persisted AI conversation per user.",
+      "create_sql": "CREATE TABLE conversations (\n  id TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))\n);"
+    },
+    {
+      "name": "conversation_messages",
+      "purpose": "Ordered user and assistant messages associated with each user's conversation.",
+      "create_sql": "CREATE TABLE conversation_messages (\n  id TEXT PRIMARY KEY NOT NULL,\n  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,\n  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),\n  content TEXT NOT NULL,\n  position INTEGER NOT NULL CHECK (position >= 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  UNIQUE (conversation_id, position)\n);"
     }
   ],
   "indexes": [],

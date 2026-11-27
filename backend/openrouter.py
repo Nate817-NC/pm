@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 from typing import Any
 
@@ -105,3 +106,79 @@ class OpenRouterService:
                 "OpenRouter returned an invalid response",
             )
         return content.strip()
+
+    def ask_structured(
+        self,
+        messages: list[dict[str, str]],
+        response_schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        api_key = get_openrouter_api_key()
+        if not api_key:
+            raise OpenRouterError(503, "OpenRouter is not configured")
+
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "kanban_chat_response",
+                    "strict": True,
+                    "schema": response_schema,
+                },
+            },
+        }
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        try:
+            if self.client is not None:
+                response = self.client.post(
+                    OPENROUTER_URL,
+                    headers=headers,
+                    json=payload,
+                )
+            else:
+                with httpx.Client(
+                    timeout=httpx.Timeout(self.timeout_seconds)
+                ) as client:
+                    response = client.post(
+                        OPENROUTER_URL,
+                        headers=headers,
+                        json=payload,
+                    )
+        except httpx.TimeoutException as error:
+            raise OpenRouterError(504, "OpenRouter request timed out") from error
+        except httpx.HTTPError as error:
+            raise OpenRouterError(502, "OpenRouter is unavailable") from error
+
+        if response.is_error:
+            raise OpenRouterError(502, "OpenRouter rejected the request")
+
+        try:
+            data: dict[str, Any] = response.json()
+            content = data["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            raise OpenRouterError(
+                502,
+                "OpenRouter returned an invalid response",
+            ) from error
+
+        if isinstance(content, dict):
+            return content
+        if not isinstance(content, str):
+            raise OpenRouterError(502, "OpenRouter returned an invalid response")
+        try:
+            parsed = json.loads(content)
+        except (ValueError, TypeError) as error:
+            raise OpenRouterError(
+                502,
+                "OpenRouter returned malformed structured output",
+            ) from error
+        if not isinstance(parsed, dict):
+            raise OpenRouterError(
+                502,
+                "OpenRouter returned malformed structured output",
+            )
+        return parsed

@@ -299,32 +299,32 @@
 
 ### Checklist
 
-- [ ] Send the signed-in user's board JSON with each AI chat request.
-- [ ] Include conversation history with the request.
-- [ ] Request Structured Outputs containing a natural-language response and optional Kanban updates.
-- [ ] Define and validate a strict update payload for card create, edit, move, and delete operations.
-- [ ] Support one or more board changes in a single AI response.
-- [ ] Apply AI updates transactionally and enforce the fixed column set.
-- [ ] Persist approved conversation history and associate it with the user.
+- [x] Send the signed-in user's board JSON with each AI chat request.
+- [x] Include conversation history with the request.
+- [x] Request Structured Outputs containing a natural-language response and optional Kanban updates.
+- [x] Define and validate a strict update payload for card create, edit, move, and delete operations.
+- [x] Support one or more board changes in a single AI response.
+- [x] Apply AI updates transactionally and enforce the fixed column set.
+- [x] Persist approved conversation history and associate it with the user.
 
 ### Unit tests
 
-- [ ] Test board JSON serialization and history context assembly.
-- [ ] Test valid structured responses for text-only replies.
-- [ ] Test create, edit, move, and delete update payloads.
-- [ ] Test mixed updates containing one or more operations.
-- [ ] Test malformed output, unknown card or column IDs, invalid fields, and unsupported operations.
-- [ ] Test transactional rollback when any operation in a batch fails.
-- [ ] Add focused tests for structured responses, invalid updates, and transaction behavior; report coverage without padding tests.
+- [x] Test board JSON serialization and history context assembly.
+- [x] Test valid structured responses for text-only replies.
+- [x] Test create, edit, move, and delete update payloads.
+- [x] Test mixed updates containing one or more operations.
+- [x] Test malformed output, unknown card or column IDs, invalid fields, and unsupported operations.
+- [x] Test transactional rollback when any operation in a batch fails.
+- [x] Add focused tests for structured responses, invalid updates, and transaction behavior; report coverage without padding tests.
 
 ### Integration tests
 
-- [ ] Send a real AI request containing board JSON and verify a valid structured response.
-- [ ] Exercise text-only conversation with no board changes.
-- [ ] Create one card and edit, move, or delete an existing card through the AI response.
-- [ ] Execute a mixed batch and verify all valid operations persist atomically.
-- [ ] Repeat requests and verify conversation history affects the response where relevant.
-- [ ] Simulate malformed AI output and verify the board remains unchanged.
+- [x] Send a real AI request containing board JSON and verify a valid structured response.
+- [x] Exercise text-only conversation with no board changes.
+- [x] Create one card and edit, move, or delete an existing card through the AI response.
+- [x] Execute a mixed batch and verify all valid operations persist atomically.
+- [x] Repeat requests and verify conversation history affects the response where relevant.
+- [x] Simulate malformed AI output and verify the board remains unchanged.
 
 ### Success criteria
 

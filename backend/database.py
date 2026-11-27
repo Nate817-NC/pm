@@ -2,7 +2,7 @@ import sqlite3
 import uuid
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 FIXED_COLUMNS = (
     ("backlog", "Backlog"),
     ("discovery", "Discovery"),
@@ -65,6 +65,32 @@ CREATE_TABLES = (
     """,
 )
 
+CONVERSATION_TABLES = (
+    """
+    CREATE TABLE conversations (
+      id TEXT PRIMARY KEY NOT NULL,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL
+        DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL
+        DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )
+    """,
+    """
+    CREATE TABLE conversation_messages (
+      id TEXT PRIMARY KEY NOT NULL,
+      conversation_id TEXT NOT NULL
+        REFERENCES conversations(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL,
+      position INTEGER NOT NULL CHECK (position >= 0),
+      created_at TEXT NOT NULL
+        DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      UNIQUE (conversation_id, position)
+    )
+    """,
+)
+
 
 def connect_database(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -89,28 +115,33 @@ def initialize_database(path: Path) -> None:
 
         with connection:
             connection.execute("BEGIN IMMEDIATE")
-            for statement in CREATE_TABLES:
-                connection.execute(statement)
+            if version == 0:
+                for statement in CREATE_TABLES:
+                    connection.execute(statement)
 
-            user_id = str(uuid.uuid4())
-            board_id = str(uuid.uuid4())
-            connection.execute(
-                "INSERT INTO users (id, username) VALUES (?, ?)",
-                (user_id, "user"),
-            )
-            connection.execute(
-                "INSERT INTO boards (id, user_id, title) VALUES (?, ?, ?)",
-                (board_id, user_id, "My Board"),
-            )
-            for position, (column_key, title) in enumerate(FIXED_COLUMNS):
+                user_id = str(uuid.uuid4())
+                board_id = str(uuid.uuid4())
                 connection.execute(
-                    """
-                    INSERT INTO board_columns
-                        (id, board_id, column_key, position, title)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (str(uuid.uuid4()), board_id, column_key, position, title),
+                    "INSERT INTO users (id, username) VALUES (?, ?)",
+                    (user_id, "user"),
                 )
+                connection.execute(
+                    "INSERT INTO boards (id, user_id, title) VALUES (?, ?, ?)",
+                    (board_id, user_id, "My Board"),
+                )
+                for position, (column_key, title) in enumerate(FIXED_COLUMNS):
+                    connection.execute(
+                        """
+                        INSERT INTO board_columns
+                            (id, board_id, column_key, position, title)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (str(uuid.uuid4()), board_id, column_key, position, title),
+                    )
+
+            if version in (0, 1):
+                for statement in CONVERSATION_TABLES:
+                    connection.execute(statement)
 
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     finally:

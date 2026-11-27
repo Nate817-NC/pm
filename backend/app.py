@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import uuid
+import json
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,7 +10,14 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -68,6 +76,65 @@ class LegacyColumnRequest(BaseModel):
 
 class LegacyBoardImportRequest(BaseModel):
     columns: list[LegacyColumnRequest] = Field(min_length=5, max_length=5)
+
+
+class AIChatRequest(BaseModel):
+    message: BoardTitle
+
+
+class CreateCardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation: Literal["create"]
+    column_id: CardId
+    title: BoardTitle
+    details: CardDetails = ""
+
+
+class EditCardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation: Literal["edit"]
+    card_id: CardId
+    title: BoardTitle | None = None
+    details: CardDetails | None = None
+
+    @model_validator(mode="after")
+    def require_edit_field(self) -> "EditCardUpdate":
+        if self.title is None and self.details is None:
+            raise ValueError("Edit update requires title or details")
+        return self
+
+
+class MoveCardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation: Literal["move"]
+    card_id: CardId
+    column_id: CardId
+    position: int = Field(ge=0)
+
+
+class DeleteCardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation: Literal["delete"]
+    card_id: CardId
+
+
+AIUpdate = (
+    CreateCardUpdate
+    | EditCardUpdate
+    | MoveCardUpdate
+    | DeleteCardUpdate
+)
+
+
+class StructuredAIResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1)
+    updates: list[AIUpdate] = Field(default_factory=list)
 
 
 def get_connection(request: Request) -> Iterator[sqlite3.Connection]:
@@ -144,6 +211,169 @@ def card_response(card: sqlite3.Row) -> dict[str, object]:
         "created_at": card["created_at"],
         "updated_at": card["updated_at"],
     }
+
+
+def get_board_response(
+    connection: sqlite3.Connection,
+    board: sqlite3.Row,
+) -> dict[str, object]:
+    columns = connection.execute(
+        """
+        SELECT id, column_key, position, title
+        FROM board_columns
+        WHERE board_id = ?
+        ORDER BY position
+        """,
+        (board["id"],),
+    ).fetchall()
+    board_columns = []
+    for column in columns:
+        cards = connection.execute(
+            """
+            SELECT id, column_id, title, details, position, created_at, updated_at
+            FROM cards
+            WHERE column_id = ?
+            ORDER BY position
+            """,
+            (column["id"],),
+        ).fetchall()
+        board_columns.append({
+            **dict(column),
+            "cards": [card_response(card) for card in cards],
+        })
+    return {
+        "id": board["id"],
+        "title": board["title"],
+        "columns": board_columns,
+    }
+
+
+def apply_ai_update(
+    connection: sqlite3.Connection,
+    board_id: str,
+    update: AIUpdate,
+) -> None:
+    if isinstance(update, CreateCardUpdate):
+        get_owned_column(connection, board_id, update.column_id)
+        position = connection.execute(
+            "SELECT coalesce(max(position) + 1, 0) FROM cards WHERE column_id = ?",
+            (update.column_id,),
+        ).fetchone()[0]
+        connection.execute(
+            """
+            INSERT INTO cards (id, column_id, title, details, position)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                str(uuid.uuid4()),
+                update.column_id,
+                update.title,
+                update.details,
+                position,
+            ),
+        )
+        return
+
+    if isinstance(update, EditCardUpdate):
+        card = get_owned_card(connection, board_id, update.card_id)
+        title = update.title if update.title is not None else card["title"]
+        details = update.details if update.details is not None else card["details"]
+        connection.execute(
+            """
+            UPDATE cards
+            SET title = ?, details = ?,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE id = ?
+            """,
+            (title, details, update.card_id),
+        )
+        return
+
+    if isinstance(update, DeleteCardUpdate):
+        card = get_owned_card(connection, board_id, update.card_id)
+        connection.execute("DELETE FROM cards WHERE id = ?", (update.card_id,))
+        remaining = connection.execute(
+            "SELECT id FROM cards WHERE column_id = ? ORDER BY position",
+            (card["column_id"],),
+        ).fetchall()
+        for position, remaining_card in enumerate(remaining):
+            connection.execute(
+                "UPDATE cards SET position = ? WHERE id = ?",
+                (position, remaining_card["id"]),
+            )
+        return
+
+    card = get_owned_card(connection, board_id, update.card_id)
+    get_owned_column(connection, board_id, update.column_id)
+    source_column_id = card["column_id"]
+    source_cards = connection.execute(
+        "SELECT id, position FROM cards WHERE column_id = ? ORDER BY position",
+        (source_column_id,),
+    ).fetchall()
+    source_order_ids = [
+        row["id"] for row in source_cards if row["id"] != update.card_id
+    ]
+    if source_column_id == update.column_id:
+        ordered_ids = source_order_ids.copy()
+        if update.position > len(ordered_ids):
+            raise HTTPException(status_code=422, detail="Position is outside the column")
+        ordered_ids.insert(update.position, update.card_id)
+        affected_ids = [row["id"] for row in source_cards]
+        affected_columns = (source_column_id,)
+    else:
+        destination_cards = connection.execute(
+            "SELECT id, position FROM cards WHERE column_id = ? ORDER BY position",
+            (update.column_id,),
+        ).fetchall()
+        if update.position > len(destination_cards):
+            raise HTTPException(status_code=422, detail="Position is outside the column")
+        ordered_ids = [row["id"] for row in destination_cards]
+        ordered_ids.insert(update.position, update.card_id)
+        affected_ids = [
+            row["id"] for row in (*source_cards, *destination_cards)
+        ]
+        affected_columns = (source_column_id, update.column_id)
+
+    highest_position = max(
+        (row["position"] for row in source_cards),
+        default=-1,
+    )
+    if source_column_id != update.column_id:
+        highest_position = max(
+            highest_position,
+            max(
+                (
+                    row["position"]
+                    for row in destination_cards
+                ),
+                default=-1,
+            ),
+        )
+    offset = highest_position + len(affected_ids) + 2
+    placeholders = ",".join("?" for _ in affected_columns)
+    connection.execute(
+        f"""
+        UPDATE cards SET position = position + ?
+        WHERE column_id IN ({placeholders})
+        """,
+        (offset, *affected_columns),
+    )
+    if source_column_id != update.column_id:
+        temporary_position = highest_position + offset + 1
+        connection.execute(
+            "UPDATE cards SET column_id = ?, position = ? WHERE id = ?",
+            (update.column_id, temporary_position, update.card_id),
+        )
+        for position, ordered_id in enumerate(source_order_ids):
+            connection.execute(
+                "UPDATE cards SET position = ? WHERE id = ?",
+                (position, ordered_id),
+            )
+    for position, ordered_id in enumerate(ordered_ids):
+        connection.execute(
+            "UPDATE cards SET position = ? WHERE id = ?",
+            (position, ordered_id),
+        )
 
 
 def create_app(database_path: Path | None = None) -> FastAPI:
@@ -510,6 +740,165 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                     (position, ordered_id),
                 )
         return card_response(get_owned_card(connection, board["id"], card_id))
+
+    @application.post("/api/ai/chat")
+    def ai_chat(
+        body: AIChatRequest,
+        request: Request,
+        connection: sqlite3.Connection = Depends(get_connection),
+    ) -> dict[str, object]:
+        username = require_user(request)
+        board = get_user_board(connection, username)
+        board_json = get_board_response(connection, board)
+
+        history_rows = connection.execute(
+            """
+            SELECT messages.role, messages.content
+            FROM conversation_messages AS messages
+            JOIN conversations AS conversations
+              ON conversations.id = messages.conversation_id
+            JOIN users ON users.id = conversations.user_id
+            WHERE users.username = ?
+            ORDER BY messages.position DESC
+            LIMIT 30
+            """,
+            (username,),
+        ).fetchall()
+        history = [
+            {"role": row["role"], "content": row["content"]}
+            for row in reversed(history_rows)
+        ]
+
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You manage a Kanban board. Return a JSON object with "
+                    "'message' and 'updates'. Use only create, edit, move, and "
+                    "delete operations. Do not rename or add columns. "
+                    "Use card and column IDs from the supplied board JSON."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    "Current board JSON:\n"
+                    + json.dumps(board_json, ensure_ascii=False)
+                ),
+            },
+            *history,
+            {"role": "user", "content": body.message},
+        ]
+
+        try:
+            raw_response = OpenRouterService(
+                model=OPENROUTER_MODEL,
+                timeout_seconds=OPENROUTER_TIMEOUT_SECONDS,
+            ).ask_structured(
+                messages=messages,
+                response_schema=StructuredAIResponse.model_json_schema(),
+            )
+            structured = StructuredAIResponse.model_validate(raw_response)
+        except OpenRouterError as error:
+            raise HTTPException(status_code=error.status_code, detail=error.detail)
+        except ValidationError as error:
+            raise HTTPException(
+                status_code=502,
+                detail="OpenRouter returned invalid structured board updates",
+            ) from error
+
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            board = get_user_board(connection, username)
+            conversation = connection.execute(
+                """
+                SELECT conversations.id
+                FROM conversations
+                JOIN users ON users.id = conversations.user_id
+                WHERE users.username = ?
+                """,
+                (username,),
+            ).fetchone()
+            if conversation is None:
+                conversation_id = str(uuid.uuid4())
+                user_row = connection.execute(
+                    "SELECT id FROM users WHERE username = ?",
+                    (username,),
+                ).fetchone()
+                connection.execute(
+                    "INSERT INTO conversations (id, user_id) VALUES (?, ?)",
+                    (conversation_id, user_row["id"]),
+                )
+            else:
+                conversation_id = conversation["id"]
+
+            for update in structured.updates:
+                apply_ai_update(connection, board["id"], update)
+
+            next_position = connection.execute(
+                "SELECT coalesce(max(position) + 1, 0) "
+                "FROM conversation_messages WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone()[0]
+            connection.execute(
+                """
+                INSERT INTO conversation_messages
+                    (id, conversation_id, role, content, position)
+                VALUES (?, ?, 'user', ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    conversation_id,
+                    body.message,
+                    next_position,
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO conversation_messages
+                    (id, conversation_id, role, content, position)
+                VALUES (?, ?, 'assistant', ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    conversation_id,
+                    structured.message,
+                    next_position + 1,
+                ),
+            )
+            connection.execute(
+                """
+                UPDATE conversations
+                SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = ?
+                """,
+                (conversation_id,),
+            )
+
+        refreshed_board = get_board_response(
+            connection,
+            get_user_board(connection, username),
+        )
+        persisted_history = connection.execute(
+            """
+            SELECT messages.role, messages.content
+            FROM conversation_messages AS messages
+            JOIN conversations ON conversations.id = messages.conversation_id
+            JOIN users ON users.id = conversations.user_id
+            WHERE users.username = ?
+            ORDER BY messages.position
+            """,
+            (username,),
+        ).fetchall()
+        return {
+            "message": structured.message,
+            "updates_applied": len(structured.updates),
+            "board": refreshed_board,
+            "history": [
+                {"role": row["role"], "content": row["content"]}
+                for row in persisted_history
+            ],
+        }
 
     application.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return application

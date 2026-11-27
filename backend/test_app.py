@@ -48,7 +48,7 @@ def test_database_creation_and_mvp_seeding(database_path: Path) -> None:
     with TestClient(create_app(database_path)):
         connection = connect_database(database_path)
         try:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
             user = connection.execute(
                 "SELECT id, username FROM users"
             ).fetchone()
@@ -654,3 +654,253 @@ def test_openrouter_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     assert raised.value.status_code == 504
     assert raised.value.detail == "OpenRouter request timed out"
     assert "test-secret" not in str(raised.value)
+
+
+def test_ai_chat_requires_authentication(client: TestClient) -> None:
+    response = client.post("/api/ai/chat", json={"message": "Hello"})
+
+    assert response.status_code == 401
+
+
+def test_ai_chat_text_only_persists_history(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    captured: dict[str, object] = {}
+
+    class TextOnlyService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            captured["model"] = model
+            captured["timeout"] = timeout_seconds
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            captured["messages"] = messages
+            captured["schema"] = response_schema
+            return {"message": "What would you like to change?", "updates": []}
+
+    monkeypatch.setattr(app_module, "OpenRouterService", TextOnlyService)
+
+    response = client.post("/api/ai/chat", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "What would you like to change?"
+    assert response.json()["updates_applied"] == 0
+    assert response.json()["history"] == [
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "What would you like to change?"},
+    ]
+    messages = captured["messages"]
+    assert isinstance(messages, list)
+    assert "Current board JSON:" in messages[1]["content"]
+    assert captured["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+    assert captured["timeout"] == 30
+    assert isinstance(captured["schema"], dict)
+
+
+def test_ai_chat_applies_mixed_updates_atomically(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    board = client.get("/api/board").json()
+    backlog_id = board["columns"][0]["id"]
+    review_id = board["columns"][3]["id"]
+    existing = client.post(
+        f"/api/board/columns/{backlog_id}/cards",
+        json={"title": "Existing", "details": "Old"},
+    ).json()
+
+    class MixedService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            return {
+                "message": "Updated the board.",
+                "updates": [
+                    {
+                        "operation": "create",
+                        "column_id": backlog_id,
+                        "title": "Created",
+                        "details": "New",
+                    },
+                    {
+                        "operation": "edit",
+                        "card_id": existing["id"],
+                        "title": "Existing updated",
+                        "details": "New details",
+                    },
+                    {
+                        "operation": "move",
+                        "card_id": existing["id"],
+                        "column_id": review_id,
+                        "position": 0,
+                    },
+                    {
+                        "operation": "delete",
+                        "card_id": "missing-card",
+                    },
+                ],
+            }
+
+    monkeypatch.setattr(app_module, "OpenRouterService", MixedService)
+
+    response = client.post(
+        "/api/ai/chat",
+        json={"message": "Create and update cards"},
+    )
+
+    assert response.status_code == 404
+    after_failure = client.get("/api/board").json()
+    assert [
+        {
+            "id": card["id"],
+            "title": card["title"],
+            "details": card["details"],
+        }
+        for card in after_failure["columns"][0]["cards"]
+    ] == [{
+        "id": existing["id"],
+        "title": "Existing",
+        "details": "Old",
+    }]
+    assert after_failure["columns"][3]["cards"] == []
+
+
+def test_ai_chat_malformed_output_leaves_board_and_history_unchanged(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    board_before = client.get("/api/board").json()
+
+    class MalformedService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            return {
+                "message": "",
+                "updates": [{"operation": "unsupported", "card_id": "x"}],
+            }
+
+    monkeypatch.setattr(app_module, "OpenRouterService", MalformedService)
+
+    response = client.post("/api/ai/chat", json={"message": "Do something"})
+    board_after = client.get("/api/board").json()
+
+    assert response.status_code == 502
+    assert board_after == board_before
+    connection = connect_database(client.app.state.database_path)
+    try:
+        assert connection.execute(
+            "SELECT count(*) FROM conversation_messages"
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_ai_chat_history_includes_previous_messages(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    captured: list[list[dict[str, str]]] = []
+
+    class HistoryService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            captured.append(messages)
+            return {
+                "message": "Remembered.",
+                "updates": [],
+            }
+
+    monkeypatch.setattr(app_module, "OpenRouterService", HistoryService)
+    client.post("/api/ai/chat", json={"message": "First message"})
+    client.post("/api/ai/chat", json={"message": "Second message"})
+
+    second_request_messages = captured[1]
+    assert {"role": "user", "content": "First message"} in second_request_messages
+    assert {"role": "assistant", "content": "Remembered."} in second_request_messages
+
+
+def test_schema_v1_migrates_to_v2(database_path: Path) -> None:
+    with TestClient(create_app(database_path)):
+        connection = connect_database(database_path)
+        try:
+            connection.execute("DROP TABLE conversation_messages")
+            connection.execute("DROP TABLE conversations")
+            connection.execute("PRAGMA user_version = 1")
+            connection.commit()
+        finally:
+            connection.close()
+
+    with TestClient(create_app(database_path)):
+        connection = connect_database(database_path)
+        try:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert connection.execute(
+                "SELECT count(*) FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'conversations'"
+            ).fetchone()[0] == 1
+            assert connection.execute(
+                "SELECT count(*) FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'conversation_messages'"
+            ).fetchone()[0] == 1
+        finally:
+            connection.close()
+
+
+def test_openrouter_structured_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = request.read()
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{
+                    "message": {
+                        "content": '{"message":"No changes","updates":[]}'
+                    }
+                }]
+            },
+            request=request,
+        )
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    service = OpenRouterService("test/model", 30, http_client)
+    result = service.ask_structured(
+        [{"role": "user", "content": "Hello"}],
+        {"type": "object"},
+    )
+    http_client.close()
+
+    assert result == {"message": "No changes", "updates": []}
+    body = captured["body"]
+    assert b'"response_format"' in body
+    assert b'"strict":true' in body
+    assert b'"test/model"' in body
