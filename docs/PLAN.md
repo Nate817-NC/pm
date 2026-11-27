@@ -267,27 +267,27 @@
 
 ### Checklist
 
-- [ ] Add a backend OpenRouter client.
-- [ ] Read `OPENROUTER_API_KEY` from the root `.env` file or container environment.
-- [ ] Configure `nvidia/nemotron-3-ultra-550b-a55b:free` as the model.
-- [ ] Add a minimal authenticated AI endpoint for connectivity testing.
-- [ ] Define timeout and non-sensitive error handling.
-- [ ] Do not log API keys or full secret-bearing configuration.
+- [x] Add a backend OpenRouter client.
+- [x] Read `OPENROUTER_API_KEY` from the root `.env` file or container environment.
+- [x] Configure `nvidia/nemotron-3-ultra-550b-a55b:free` as the model.
+- [x] Add a minimal authenticated AI endpoint for connectivity testing.
+- [x] Define timeout and non-sensitive error handling.
+- [x] Do not log API keys or full secret-bearing configuration.
 
 ### Unit tests
 
-- [ ] Test request construction and model configuration.
-- [ ] Mock the OpenRouter HTTP client and test success parsing.
-- [ ] Test timeout, HTTP error, malformed response, and missing-key behavior.
-- [ ] Verify credentials are never included in logs or API responses.
-- [ ] Add focused tests for request construction, response parsing, and service failures; report coverage without padding tests.
+- [x] Test request construction and model configuration.
+- [x] Mock the OpenRouter HTTP client and test success parsing.
+- [x] Test timeout, HTTP error, malformed response, and missing-key behavior.
+- [x] Verify credentials are never included in logs or API responses.
+- [x] Add focused tests for request construction, response parsing, and service failures; report coverage without padding tests.
 
 ### Integration tests
 
-- [ ] Use the real configured OpenRouter API for an allowed `2+2` connectivity test.
-- [ ] Verify the response contains the expected answer or a clearly defined service error.
-- [ ] Verify the container receives the environment key correctly.
-- [ ] Verify timeout and unavailable-service behavior are surfaced without exposing secrets.
+- [x] Use the real configured OpenRouter API for an allowed `2+2` connectivity test.
+- [x] Verify the response contains the expected answer or a clearly defined service error.
+- [x] Verify the container receives the environment key correctly.
+- [x] Verify timeout and unavailable-service behavior are surfaced without exposing secrets.
 
 ### Success criteria
 

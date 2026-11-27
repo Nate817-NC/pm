@@ -2,11 +2,14 @@ import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import backend.app as app_module
 from backend.app import app, create_app
 from backend.database import FIXED_COLUMNS, connect_database
+from backend.openrouter import OpenRouterError, OpenRouterService
 
 
 @pytest.fixture
@@ -515,7 +518,139 @@ def test_newer_schema_version_fails_startup(database_path: Path) -> None:
     connection = sqlite3.connect(database_path)
     connection.execute("PRAGMA user_version = 99")
     connection.close()
-
     with pytest.raises(RuntimeError, match="newer than supported"):
         with TestClient(create_app(database_path)):
             pass
+
+
+def test_ai_connectivity_requires_authentication(client: TestClient) -> None:
+    response = client.post("/api/ai/connectivity")
+
+    assert response.status_code == 401
+
+
+def test_ai_connectivity_success(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+
+    class SuccessfulService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            assert model == "nvidia/nemotron-3-ultra-550b-a55b:free"
+            assert timeout_seconds == 30
+
+        def ask(self, prompt: str) -> str:
+            assert prompt == "What is 2+2? Reply with only the answer."
+            return "4"
+
+    monkeypatch.setattr(app_module, "OpenRouterService", SuccessfulService)
+
+    response = client.post("/api/ai/connectivity")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "answer": "4",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    }
+
+
+def test_openrouter_request_and_success_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers["authorization"]
+        captured["body"] = request.read()
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "4"}}]},
+            request=request,
+        )
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    service = OpenRouterService(
+        model="test/model",
+        timeout_seconds=30,
+        client=http_client,
+    )
+
+    answer = service.ask("What is 2+2?")
+    http_client.close()
+
+    assert answer == "4"
+    assert captured["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert captured["authorization"] == "Bearer test-secret"
+    assert b'"model":"test/model"' in captured["body"]
+
+
+def test_openrouter_missing_key_does_not_return_or_log_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "backend.openrouter.ROOT_ENV_PATH",
+        tmp_path / "missing.env",
+    )
+
+    with pytest.raises(OpenRouterError) as raised:
+        OpenRouterService("test/model", 30).ask("Hello")
+
+    assert raised.value.status_code == 503
+    assert raised.value.detail == "OpenRouter is not configured"
+
+
+@pytest.mark.parametrize(
+    ("transport_response", "expected_status", "expected_detail"),
+    [
+        (
+            lambda request: httpx.Response(401, json={"error": "unauthorized"}, request=request),
+            502,
+            "OpenRouter rejected the request",
+        ),
+        (
+            lambda request: httpx.Response(200, json={"unexpected": True}, request=request),
+            502,
+            "OpenRouter returned an invalid response",
+        ),
+    ],
+)
+def test_openrouter_http_and_malformed_response_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    transport_response: object,
+    expected_status: int,
+    expected_detail: str,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
+    http_client = httpx.Client(
+        transport=httpx.MockTransport(transport_response),
+    )
+
+    with pytest.raises(OpenRouterError) as raised:
+        OpenRouterService("test/model", 30, http_client).ask("Hello")
+    http_client.close()
+
+    assert raised.value.status_code == expected_status
+    assert raised.value.detail == expected_detail
+    assert "test-secret" not in str(raised.value)
+
+
+def test_openrouter_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    with pytest.raises(OpenRouterError) as raised:
+        OpenRouterService("test/model", 30, http_client).ask("Hello")
+    http_client.close()
+
+    assert raised.value.status_code == 504
+    assert raised.value.detail == "OpenRouter request timed out"
+    assert "test-secret" not in str(raised.value)

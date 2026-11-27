@@ -14,6 +14,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend.database import connect_database, initialize_database
+from backend.openrouter import (
+    OpenRouterError,
+    OpenRouterService,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_DATABASE_PATH = Path(__file__).parent.parent / "data" / "pm.sqlite3"
@@ -22,6 +26,8 @@ BoardTitle = Annotated[
 ]
 CardDetails = Annotated[str, StringConstraints(max_length=5000)]
 CardId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+OPENROUTER_TIMEOUT_SECONDS = 30
 
 
 class LoginRequest(BaseModel):
@@ -198,6 +204,18 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     @application.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @application.post("/api/ai/connectivity")
+    def ai_connectivity(request: Request) -> dict[str, str]:
+        require_user(request)
+        try:
+            answer = OpenRouterService(
+                model=OPENROUTER_MODEL,
+                timeout_seconds=OPENROUTER_TIMEOUT_SECONDS,
+            ).ask("What is 2+2? Reply with only the answer.")
+        except OpenRouterError as error:
+            raise HTTPException(status_code=error.status_code, detail=error.detail)
+        return {"answer": answer, "model": OPENROUTER_MODEL}
 
     @application.get("/api/board")
     def read_board(
