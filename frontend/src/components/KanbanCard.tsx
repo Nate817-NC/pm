@@ -6,12 +6,14 @@ import type { Card } from "@/lib/kanban";
 
 type KanbanCardProps = {
   card: Card;
-  onEdit: (cardId: string, title: string, details: string) => void;
-  onDelete: (cardId: string) => void;
+  onEdit: (cardId: string, title: string, details: string) => Promise<boolean>;
+  onDelete: (cardId: string) => Promise<boolean>;
 };
 
 export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
   const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [title, setTitle] = useState(card.title);
   const [details, setDetails] = useState(card.details);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
@@ -22,11 +24,27 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
     transition,
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!title.trim()) return;
-    onEdit(card.id, title.trim(), details.trim() || "No details yet.");
-    setIsEditing(false);
+    if (!title.trim() || isSaving) return;
+    setIsSaving(true);
+    try {
+      if (await onEdit(card.id, title.trim(), details.trim())) {
+        setIsEditing(false);
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await onDelete(card.id);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -58,8 +76,12 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
             rows={3}
           />
           <div className="flex gap-2">
-            <button type="submit" className="rounded-full bg-[var(--secondary-purple)] px-3 py-2 text-xs font-semibold text-white">
-              Save
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="rounded-full bg-[var(--secondary-purple)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
+            >
+              {isSaving ? "Saving..." : "Save"}
             </button>
             <button
               type="button"
@@ -95,7 +117,8 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
             </button>
             <button
               type="button"
-              onClick={() => onDelete(card.id)}
+              onClick={() => void handleDelete()}
+              disabled={isDeleting}
               className="rounded-full border border-transparent px-2 py-1 text-xs font-semibold text-[var(--gray-text)] hover:border-[var(--stroke)]"
               aria-label={`Delete ${card.title}`}
             >

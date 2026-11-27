@@ -1,78 +1,210 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { KanbanBoard } from "@/components/KanbanBoard";
 
-const getFirstColumn = () => screen.getAllByTestId(/column-/i)[0];
-const renderBoard = async () => {
+type TestCard = {
+  id: string;
+  column_id: string;
+  title: string;
+  details: string;
+  position: number;
+};
+
+const makeBoard = (cards: TestCard[] = []) => ({
+  id: "board-1",
+  title: "My Board",
+  columns: ["backlog", "discovery", "progress", "review", "done"].map(
+    (column_key, position) => ({
+      id: `column-${column_key}`,
+      column_key,
+      position,
+      title: column_key === "progress" ? "In Progress" : column_key,
+      cards: cards
+        .filter((card) => card.column_id === `column-${column_key}`)
+        .sort((left, right) => left.position - right.position),
+    })
+  ),
+});
+
+const jsonResponse = (body: unknown, status = 200) =>
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  }) as Response;
+
+const renderBoard = async (fetchMock: ReturnType<typeof vi.fn>) => {
+  vi.stubGlobal("fetch", fetchMock);
   render(<KanbanBoard onLogout={() => {}} />);
-  await screen.findAllByTestId(/column-/i);
+  await screen.findByTestId("column-backlog");
 };
 
 describe("KanbanBoard", () => {
-  beforeEach(() => {
-    window.localStorage.clear();
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it("renders five columns", async () => {
-    await renderBoard();
+  it("loads the empty board from the API", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(makeBoard()));
+    await renderBoard(fetchMock);
+
     expect(screen.getAllByTestId(/column-/i)).toHaveLength(5);
+    expect(fetchMock).toHaveBeenCalledWith("/api/board", {});
   });
 
-  it("renames a column", async () => {
-    await renderBoard();
-    const column = getFirstColumn();
-    const input = within(column).getByLabelText("Column title");
+  it("renames a column through the API and refreshes the board", async () => {
+    const updatedBoard = makeBoard();
+    updatedBoard.columns[0].title = "Planning";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ id: "column-backlog", title: "Planning" }))
+      .mockResolvedValueOnce(jsonResponse(updatedBoard));
+    await renderBoard(fetchMock);
+
+    const input = within(screen.getByTestId("column-backlog")).getByLabelText(
+      "Column title"
+    );
     await userEvent.clear(input);
-    await userEvent.type(input, "New Name");
-    expect(input).toHaveValue("New Name");
+    await userEvent.type(input, "Planning");
+    fireEvent.blur(input);
+
+    expect(await screen.findByDisplayValue("Planning")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: "PATCH",
+      body: JSON.stringify({ title: "Planning" }),
+    });
   });
 
-  it("adds and removes a card", async () => {
-    await renderBoard();
-    const column = getFirstColumn();
-    const addButton = within(column).getByRole("button", {
-      name: /add a card/i,
+  it("adds a card and only removes it after the API confirms deletion", async () => {
+    const createdCard = {
+      id: "card-new",
+      column_id: "column-backlog",
+      title: "New card",
+      details: "Notes",
+      position: 0,
+    };
+    const populatedBoard = makeBoard([createdCard]);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse(createdCard, 201))
+      .mockResolvedValueOnce(jsonResponse(populatedBoard))
+      .mockResolvedValueOnce(jsonResponse({ status: "deleted" }))
+      .mockResolvedValueOnce(jsonResponse(makeBoard()));
+    await renderBoard(fetchMock);
+
+    const column = screen.getByTestId("column-backlog");
+    await userEvent.click(within(column).getByRole("button", { name: /add a card/i }));
+    await userEvent.type(within(column).getByPlaceholderText("Card title"), "New card");
+    await userEvent.type(within(column).getByPlaceholderText("Details"), "Notes");
+    await userEvent.click(within(column).getByRole("button", { name: /add card/i }));
+    expect(await within(column).findByText("New card")).toBeInTheDocument();
+
+    await userEvent.click(
+      within(column).getByRole("button", { name: "Delete New card" })
+    );
+    expect(await within(column).queryByText("New card")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ title: "New card", details: "Notes" }),
     });
-    await userEvent.click(addButton);
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: "DELETE" });
+  });
 
-    const titleInput = within(column).getByPlaceholderText(/card title/i);
-    await userEvent.type(titleInput, "New card");
-    const detailsInput = within(column).getByPlaceholderText(/details/i);
-    await userEvent.type(detailsInput, "Notes");
+  it("edits a card only after the backend confirms the change", async () => {
+    const original = {
+      id: "card-1",
+      column_id: "column-backlog",
+      title: "Original",
+      details: "Details",
+      position: 0,
+    };
+    const updated = { ...original, title: "Updated" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeBoard([original])))
+      .mockResolvedValueOnce(jsonResponse(updated))
+      .mockResolvedValueOnce(jsonResponse(makeBoard([updated])));
+    await renderBoard(fetchMock);
 
+    const card = screen.getByTestId("card-card-1");
+    await userEvent.click(within(card).getByRole("button", { name: "Edit Original" }));
+    await userEvent.clear(within(card).getByLabelText("Card title"));
+    await userEvent.type(within(card).getByLabelText("Card title"), "Updated");
+    await userEvent.click(within(card).getByRole("button", { name: "Save" }));
+
+    expect(await within(card).findByText("Updated")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: "PATCH",
+      body: JSON.stringify({ title: "Updated", details: "Details" }),
+    });
+  });
+
+  it("serializes writes without discarding another in-progress form", async () => {
+    const renamedBoard = makeBoard();
+    renamedBoard.columns[0].title = "Planning";
+    const createdCard = {
+      id: "card-new",
+      column_id: "column-backlog",
+      title: "Queued card",
+      details: "",
+      position: 0,
+    };
+    const finalBoard = makeBoard([createdCard]);
+    finalBoard.columns[0].title = "Planning";
+    let resolveRename!: (response: Response) => void;
+    const renameResponse = new Promise<Response>((resolve) => {
+      resolveRename = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockImplementationOnce(() => renameResponse)
+      .mockResolvedValueOnce(jsonResponse(renamedBoard))
+      .mockResolvedValueOnce(jsonResponse(createdCard, 201))
+      .mockResolvedValueOnce(jsonResponse(finalBoard));
+    await renderBoard(fetchMock);
+
+    const column = screen.getByTestId("column-backlog");
+    const titleInput = within(column).getByLabelText("Column title");
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, "Planning");
+    await userEvent.keyboard("{Enter}");
+    await screen.findByText("Saving changes...");
+
+    await userEvent.click(within(column).getByRole("button", { name: /add a card/i }));
+    await userEvent.type(within(column).getByPlaceholderText("Card title"), "Queued card");
     await userEvent.click(within(column).getByRole("button", { name: /add card/i }));
 
-    expect(within(column).getByText("New card")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    resolveRename(jsonResponse({ id: "column-backlog", title: "Planning" }));
 
-    const deleteButton = within(column).getByRole("button", {
-      name: /delete new card/i,
-    });
-    await userEvent.click(deleteButton);
-
-    expect(within(column).queryByText("New card")).not.toBeInTheDocument();
+    expect(await within(column).findByText("Queued card")).toBeInTheDocument();
+    expect(within(column).getByLabelText("Column title")).toHaveValue("Planning");
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
-  it("edits a card", async () => {
-    await renderBoard();
-    const card = screen.getByTestId("card-card-1");
-    await userEvent.click(within(card).getByRole("button", { name: /edit align roadmap themes/i }));
-    const titleInput = within(card).getByLabelText("Card title");
-    await userEvent.clear(titleInput);
-    await userEvent.type(titleInput, "Updated roadmap");
-    await userEvent.click(within(card).getByRole("button", { name: "Save" }));
-    expect(within(card).getByText("Updated roadmap")).toBeInTheDocument();
-  });
+  it("shows failed writes, reconciles from the server, and allows retry", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Service unavailable" }, 503))
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse(makeBoard()));
+    await renderBoard(fetchMock);
 
-  it("cancels card editing and card creation", async () => {
-    await renderBoard();
-    const card = screen.getByTestId("card-card-1");
-    await userEvent.click(within(card).getByRole("button", { name: /edit align roadmap themes/i }));
-    await userEvent.click(within(card).getByRole("button", { name: "Cancel" }));
-    expect(within(card).getByText("Align roadmap themes")).toBeInTheDocument();
-
-    const column = getFirstColumn();
+    const column = screen.getByTestId("column-backlog");
     await userEvent.click(within(column).getByRole("button", { name: /add a card/i }));
-    await userEvent.click(within(column).getByRole("button", { name: "Cancel" }));
-    expect(within(column).getByRole("button", { name: /add a card/i })).toBeInTheDocument();
+    await userEvent.type(within(column).getByPlaceholderText("Card title"), "Retry me");
+    await userEvent.click(within(column).getByRole("button", { name: /add card/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+    expect(within(column).getByPlaceholderText("Card title")).toHaveValue("Retry me");
+    expect(within(column).queryByText("Retry me")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("column-backlog")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

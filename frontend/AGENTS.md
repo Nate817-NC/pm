@@ -21,7 +21,8 @@ The intended end state is a static export served by FastAPI. The frontend should
 
 - `src/app/page.tsx` is the root route and renders `KanbanBoard`.
 - `src/components/AuthGate.tsx` checks the backend session and gates the board behind sign-in.
-- `src/lib/kanbanStorage.ts` loads and saves the interim browser-local board state.
+- `src/lib/boardApi.ts` validates backend board responses and sends board mutations.
+- `src/lib/kanbanStorage.ts` reads the interim browser-saved board for one-time migration only.
 - `src/app/layout.tsx` defines metadata and the two Next font variables.
 - `src/app/globals.css` contains Tailwind imports and the shared color and surface CSS variables.
 - `src/components/KanbanBoard.tsx` owns the current board state and drag-and-drop behavior.
@@ -39,7 +40,7 @@ The intended end state is a static export served by FastAPI. The frontend should
 - Column titles are editable inputs.
 - Cards can be created, deleted, reordered within a column, and moved between columns with dnd-kit.
 - Card title and details are stored in `BoardData.cards`; column order and membership are stored in `Column.cardIds`.
-- Board changes are saved in browser local storage and survive sign-out and reload in the same browser profile. This is interim persistence until the backend API is integrated.
+- Board state is loaded from and saved through the backend API. Existing browser-local state is imported once only when the backend board is empty; it is not used as ongoing storage.
 - The signed-in state is held in an HTTP-only backend session cookie; the browser never stores credentials or session tokens in JavaScript storage.
 - The existing test setup uses jsdom for Vitest and Chromium for Playwright.
 

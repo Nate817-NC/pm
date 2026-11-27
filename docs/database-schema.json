@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "dialect": "SQLite",
+  "database_file": "/data/pm.sqlite3",
+  "connection_pragmas": [
+    "PRAGMA foreign_keys = ON;",
+    "PRAGMA busy_timeout = 5000;"
+  ],
+  "migration": {
+    "version_source": "PRAGMA user_version",
+    "initial_version": 1,
+    "version_zero_action": "Create the tables and indexes below, seed the MVP user, board, and five fixed columns in one transaction, then set user_version to 1.",
+    "unsupported_version_action": "Stop application startup with an explicit error."
+  },
+  "tables": [
+    {
+      "name": "users",
+      "purpose": "Future multi-user identity records. MVP authentication remains hardcoded and maps username user to the seeded row.",
+      "create_sql": "CREATE TABLE users (\n  id TEXT PRIMARY KEY NOT NULL,\n  username TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(username)) > 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))\n);"
+    },
+    {
+      "name": "boards",
+      "purpose": "One board per user, with the unique user_id constraint enforcing the MVP and future ownership rule.",
+      "create_sql": "CREATE TABLE boards (\n  id TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,\n  title TEXT NOT NULL DEFAULT 'My Board' CHECK (length(trim(title)) > 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))\n);"
+    },
+    {
+      "name": "board_columns",
+      "purpose": "The five fixed, renameable columns for each board. No application operation creates, deletes, or reorders columns.",
+      "create_sql": "CREATE TABLE board_columns (\n  id TEXT PRIMARY KEY NOT NULL,\n  board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,\n  column_key TEXT NOT NULL CHECK (column_key IN ('backlog', 'discovery', 'progress', 'review', 'done')),\n  position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 4),\n  title TEXT NOT NULL CHECK (length(trim(title)) > 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  UNIQUE (board_id, column_key),\n  UNIQUE (board_id, position)\n);"
+    },
+    {
+      "name": "cards",
+      "purpose": "Cards belong to one board column and have a deterministic integer order within that column.",
+      "create_sql": "CREATE TABLE cards (\n  id TEXT PRIMARY KEY NOT NULL,\n  column_id TEXT NOT NULL REFERENCES board_columns(id) ON DELETE CASCADE,\n  title TEXT NOT NULL CHECK (length(trim(title)) > 0),\n  details TEXT NOT NULL DEFAULT '',\n  position INTEGER NOT NULL CHECK (position >= 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  UNIQUE (column_id, position)\n);"
+    }
+  ],
+  "indexes": [],
+  "fixed_columns": [
+    {
+      "column_key": "backlog",
+      "position": 0,
+      "initial_title": "Backlog"
+    },
+    {
+      "column_key": "discovery",
+      "position": 1,
+      "initial_title": "Discovery"
+    },
+    {
+      "column_key": "progress",
+      "position": 2,
+      "initial_title": "In Progress"
+    },
+    {
+      "column_key": "review",
+      "position": 3,
+      "initial_title": "Review"
+    },
+    {
+      "column_key": "done",
+      "position": 4,
+      "initial_title": "Done"
+    }
+  ],
+  "initial_mvp_user": {
+    "username": "user",
+    "board_title": "My Board"
+  }
+}

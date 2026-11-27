@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -15,8 +15,32 @@ import {
 } from "@dnd-kit/core";
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
-import { createId, initialData, moveCard, type BoardData } from "@/lib/kanban";
-import { loadBoard, saveBoard } from "@/lib/kanbanStorage";
+import { moveCard as moveCardInColumns, type BoardData } from "@/lib/kanban";
+import {
+  BoardApiError,
+  createCard,
+  deleteCard,
+  editCard,
+  getBoard,
+  importLegacyBoard,
+  moveCard,
+  renameColumn,
+} from "@/lib/boardApi";
+import {
+  clearLegacyBoard,
+  loadLegacyBoard,
+  toLegacyBoardImport,
+} from "@/lib/kanbanStorage";
+
+type BoardMutation = (board: BoardData) => Promise<void>;
+
+const requestError = (error: unknown): string =>
+  error instanceof BoardApiError
+    ? error.message
+    : "Unable to reach the board service. Please try again.";
+
+const hasCards = (board: BoardData): boolean =>
+  Object.keys(board.cards).length > 0;
 
 const pointerFirstCollision: CollisionDetection = (args) => {
   const pointerCollisions = pointerWithin(args);
@@ -24,38 +48,124 @@ const pointerFirstCollision: CollisionDetection = (args) => {
 };
 
 export const KanbanBoard = ({ onLogout }: { onLogout: () => void }) => {
-  const [boardState, setBoardState] = useState<{
-    board: BoardData | null;
-    error: string | null;
-  }>(() => {
-    if (typeof window === "undefined") {
-      return { board: initialData, error: null };
-    }
-    try {
-      return { board: loadBoard(window.localStorage), error: null };
-    } catch {
-      return {
-        board: null,
-        error: "Unable to load the saved board from this browser.",
-      };
-    }
-  });
-  const [activeCardId, setActiveCardId] = useState<string | null>(null);
-  const { board, error: storageError } = boardState;
+  const [board, setBoard] = useState<BoardData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const boardRef = useRef<BoardData | null>(null);
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mutationVersionRef = useRef(0);
 
-  const updateBoard = (update: (current: BoardData) => BoardData) => {
-    if (!board) return;
-    const nextBoard = update(board);
+  const loadBoard = useCallback(async () => {
+    if (!boardRef.current) setIsLoading(true);
+    setError(null);
     try {
-      saveBoard(nextBoard, window.localStorage);
-      setBoardState({ board: nextBoard, error: null });
-    } catch {
-      setBoardState({
-        board: nextBoard,
-        error: "Unable to save board changes in this browser.",
-      });
+      while (true) {
+        const queuedMutations = mutationQueueRef.current;
+        await queuedMutations;
+        const version = mutationVersionRef.current;
+        let nextBoard = await getBoard();
+
+        let legacyBoard = null;
+        try {
+          legacyBoard = loadLegacyBoard(window.localStorage);
+        } catch {
+          setError("Could not read the previous browser-saved board.");
+        }
+
+        if (legacyBoard && !hasCards(nextBoard)) {
+          try {
+            await importLegacyBoard(toLegacyBoardImport(legacyBoard));
+            nextBoard = await getBoard();
+            try {
+              clearLegacyBoard(window.localStorage);
+            } catch {
+              setError("Board loaded, but the old browser copy could not be cleared.");
+            }
+          } catch (migrationError) {
+            if (
+              migrationError instanceof BoardApiError &&
+              migrationError.status === 409
+            ) {
+              const currentBoard = await getBoard();
+              if (hasCards(currentBoard)) {
+                nextBoard = currentBoard;
+              } else {
+                setError(`Could not import the saved browser board: ${requestError(migrationError)}`);
+              }
+            } else {
+              setError(
+                `Could not import the saved browser board: ${requestError(migrationError)}`
+              );
+            }
+          }
+        }
+
+        if (
+          version !== mutationVersionRef.current ||
+          queuedMutations !== mutationQueueRef.current
+        ) {
+          continue;
+        }
+        boardRef.current = nextBoard;
+        setBoard(nextBoard);
+        break;
+      }
+    } catch (loadError) {
+      setError(requestError(loadError));
+    } finally {
+      setIsLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    void loadBoard();
+  }, [loadBoard]);
+
+  const enqueueMutation = (operation: BoardMutation): Promise<boolean> => {
+    mutationVersionRef.current += 1;
+    setPendingCount((count) => count + 1);
+    const mutation = mutationQueueRef.current.then(async () => {
+      setError(null);
+      const currentBoard = boardRef.current;
+      if (!currentBoard) {
+        setError("The board is not loaded. Retry before making changes.");
+        setPendingCount((count) => count - 1);
+        return false;
+      }
+
+      let mutationCompleted = false;
+      try {
+        await operation(currentBoard);
+        mutationCompleted = true;
+        const updatedBoard = await getBoard();
+        boardRef.current = updatedBoard;
+        setBoard(updatedBoard);
+        return true;
+      } catch (mutationError) {
+        const message = requestError(mutationError);
+        if (mutationCompleted) {
+          setError(`Change saved, but the board could not be refreshed. ${message}`);
+          return true;
+        }
+        setError(message);
+        try {
+          const current = await getBoard();
+          boardRef.current = current;
+          setBoard(current);
+        } catch {
+          setError(`${message} The board could not be refreshed; use Retry.`);
+        }
+        return false;
+      } finally {
+        setPendingCount((count) => count - 1);
+      }
+    });
+    mutationQueueRef.current = mutation.then(() => undefined);
+    return mutation;
   };
+
+  const [activeCardId, setActiveCardId] = useState<string | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -77,75 +187,55 @@ export const KanbanBoard = ({ onLogout }: { onLogout: () => void }) => {
       return;
     }
 
-    updateBoard((prev) => ({
-      ...prev,
-      columns: moveCard(prev.columns, active.id as string, over.id as string),
-    }));
-  };
-
-  const handleRenameColumn = (columnId: string, title: string) => {
-    updateBoard((prev) => ({
-      ...prev,
-      columns: prev.columns.map((column) =>
-        column.id === columnId ? { ...column, title } : column
-      ),
-    }));
-  };
-
-  const handleAddCard = (columnId: string, title: string, details: string) => {
-    const id = createId("card");
-    updateBoard((prev) => ({
-      ...prev,
-      cards: {
-        ...prev.cards,
-        [id]: { id, title, details: details || "No details yet." },
-      },
-      columns: prev.columns.map((column) =>
-        column.id === columnId
-          ? { ...column, cardIds: [...column.cardIds, id] }
-          : column
-      ),
-    }));
-  };
-
-  const handleEditCard = (cardId: string, title: string, details: string) => {
-    updateBoard((prev) => ({
-      ...prev,
-      cards: {
-        ...prev.cards,
-        [cardId]: { id: cardId, title, details },
-      },
-    }));
-  };
-
-  const handleDeleteCard = (columnId: string, cardId: string) => {
-    updateBoard((prev) => {
-      return {
-        ...prev,
-        cards: Object.fromEntries(
-          Object.entries(prev.cards).filter(([id]) => id !== cardId)
-        ),
-        columns: prev.columns.map((column) =>
-          column.id === columnId
-            ? {
-                ...column,
-                cardIds: column.cardIds.filter((id) => id !== cardId),
-              }
-            : column
-        ),
-      };
+    void enqueueMutation(async (currentBoard) => {
+      const movedColumns = moveCardInColumns(
+        currentBoard.columns,
+        String(active.id),
+        String(over.id)
+      );
+      if (movedColumns === currentBoard.columns) return;
+      const destination = movedColumns.find((column) =>
+        column.cardIds.includes(String(active.id))
+      );
+      if (!destination) return;
+      await moveCard(
+        String(active.id),
+        destination.id,
+        destination.cardIds.indexOf(String(active.id))
+      );
     });
   };
+
+  const handleRenameColumn = (columnId: string, title: string) =>
+    enqueueMutation(() => renameColumn(columnId, title));
+
+  const handleAddCard = (columnId: string, title: string, details: string) =>
+    enqueueMutation(() => createCard(columnId, title, details));
+
+  const handleEditCard = (cardId: string, title: string, details: string) =>
+    enqueueMutation(() => editCard(cardId, title, details));
+
+  const handleDeleteCard = (cardId: string) =>
+    enqueueMutation(() => deleteCard(cardId));
 
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
 
   if (!board) {
     return (
       <main className="grid min-h-screen place-items-center px-6 text-sm text-[var(--gray-text)]">
-        {storageError ? (
-          <p role="alert">{storageError}</p>
+        {error ? (
+          <div className="space-y-3 text-center">
+            <p role="alert">{error}</p>
+            <button
+              type="button"
+              onClick={() => void loadBoard()}
+              className="font-semibold text-[var(--primary-blue)] underline"
+            >
+              Retry
+            </button>
+          </div>
         ) : (
-          <p role="status">Loading board...</p>
+          <p role="status">{isLoading ? "Loading board..." : "Waiting for board..."}</p>
         )}
       </main>
     );
@@ -157,9 +247,21 @@ export const KanbanBoard = ({ onLogout }: { onLogout: () => void }) => {
       <div className="pointer-events-none absolute bottom-0 right-0 h-[520px] w-[520px] translate-x-1/4 translate-y-1/4 rounded-full bg-[radial-gradient(circle,_rgba(117,57,145,0.18)_0%,_rgba(117,57,145,0.05)_55%,_transparent_75%)]" />
 
       <main className="relative mx-auto flex min-h-screen max-w-[1500px] flex-col gap-10 px-6 pb-16 pt-12">
-        {storageError && (
-          <p role="alert" className="rounded-xl bg-white px-4 py-3 text-sm text-[var(--secondary-purple)] shadow">
-            {storageError}
+        {error && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white px-4 py-3 text-sm text-[var(--secondary-purple)] shadow">
+            <p role="alert">{error}</p>
+            <button
+              type="button"
+              onClick={() => void loadBoard()}
+              className="font-semibold underline"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {pendingCount > 0 && (
+          <p role="status" className="text-sm text-[var(--gray-text)]">
+            Saving changes...
           </p>
         )}
         <header className="flex flex-col gap-6 rounded-[32px] border border-[var(--stroke)] bg-white/80 p-8 shadow-[var(--shadow)] backdrop-blur">

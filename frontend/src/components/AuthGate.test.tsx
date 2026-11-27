@@ -2,14 +2,28 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AuthGate } from "@/components/AuthGate";
 
-const response = (status: number) =>
-  ({ ok: status >= 200 && status < 300, status }) as Response;
+const response = (status: number, body: unknown = {}) =>
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  }) as Response;
+
+const emptyBoard = {
+  id: "board-1",
+  title: "My Board",
+  columns: ["backlog", "discovery", "progress", "review", "done"].map(
+    (column_key, position) => ({
+      id: `column-${position}`,
+      column_key,
+      position,
+      title: column_key,
+      cards: [],
+    })
+  ),
+};
 
 describe("AuthGate", () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-  });
-
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -28,6 +42,7 @@ describe("AuthGate", () => {
       .mockResolvedValueOnce(response(401))
       .mockResolvedValueOnce(response(401))
       .mockResolvedValueOnce(response(200))
+      .mockResolvedValueOnce(response(200, emptyBoard))
       .mockResolvedValueOnce(response(200));
     vi.stubGlobal("fetch", fetchMock);
     render(<AuthGate />);

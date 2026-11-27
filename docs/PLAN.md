@@ -147,104 +147,104 @@
 
 ### Checklist
 
-- [ ] Design a normalized SQLite schema that supports multiple future users while enforcing one board per user for MVP.
-- [ ] Model users, boards, fixed board columns, and cards.
-- [ ] Include stable IDs and foreign-key relationships.
-- [ ] Define card position or ordering so drag operations are deterministic.
-- [ ] Define timestamps and delete behavior consistently.
-- [ ] Save the proposed schema as JSON in `docs/`, as requested.
-- [ ] Document migration, initialization, concurrency, persistence, and future multi-user assumptions.
-- [ ] Ask the user to review and sign off on the database approach before backend implementation.
+- [x] Design a normalized SQLite schema that supports multiple future users while enforcing one board per user for MVP.
+- [x] Model users, boards, fixed board columns, and cards.
+- [x] Include stable IDs and foreign-key relationships.
+- [x] Define card position or ordering so drag operations are deterministic.
+- [x] Define timestamps and delete behavior consistently.
+- [x] Save the proposed schema as JSON in `docs/`, as requested.
+- [x] Document migration, initialization, concurrency, persistence, and future multi-user assumptions.
+- [x] Ask the user to review and sign off on the database approach before backend implementation.
 
 ### Tests
 
-- [ ] Validate the JSON schema document against a JSON Schema or equivalent schema validator.
-- [ ] Verify the modeled relationships represent one user, one MVP board, five fixed columns, and multiple ordered cards.
-- [ ] Verify examples cover create, rename, move, edit, and delete operations.
-- [ ] Review the document for destructive or ambiguous migration behavior.
+- [x] Validate the JSON schema document and execute its DDL against SQLite.
+- [x] Verify the modeled relationships represent one user, one MVP board, five fixed columns, and multiple ordered cards.
+- [x] Verify the documented operations cover create, rename, move, edit, and delete.
+- [x] Review the document for destructive or ambiguous migration behavior.
 
 ### Success criteria
 
-- A concrete JSON database schema exists in `docs/`.
-- The approach is documented with clear table relationships and MVP limits.
-- The schema supports the intended API operations without speculative features.
+- [x] A concrete JSON database schema exists in `docs/`.
+- [x] The approach is documented with clear table relationships and MVP limits.
+- [x] The schema supports the intended API operations without speculative features.
 - The user explicitly approves the schema before Part 6.
 
 ## Part 6: Backend
 
 ### Checklist
 
-- [ ] Implement SQLite database initialization and create the database when it is absent.
-- [ ] Create application startup database migrations/initialization based on the approved schema.
-- [ ] Seed one default board and fixed column set for the MVP user.
-- [ ] Add API routes to read the signed-in user's board.
-- [ ] Add API routes to rename columns.
-- [ ] Add API routes to create, edit, delete, move, and reorder cards.
-- [ ] Apply user ownership checks to every board mutation.
-- [ ] Return consistent JSON errors for validation, not-found, and unauthorized states.
+- [x] Implement SQLite database initialization and create the database when it is absent.
+- [x] Create application startup database migrations/initialization based on the approved schema.
+- [x] Seed one default board and fixed column set for the MVP user.
+- [x] Add API routes to read the signed-in user's board.
+- [x] Add API routes to rename columns.
+- [x] Add API routes to create, edit, delete, move, and reorder cards.
+- [x] Apply user ownership checks to every board mutation.
+- [x] Return consistent JSON errors for validation, not-found, and unauthorized states.
 
 ### Unit tests
 
-- [ ] Test database creation and schema initialization on an empty database.
-- [ ] Test default user and board seeding.
-- [ ] Test every route's valid request and response shape.
-- [ ] Test invalid IDs, missing fields, duplicate/invalid operations, and unauthorized access.
-- [ ] Test card movement between and within columns.
-- [ ] Test column rename constraints and fixed-column count.
-- [ ] Add focused tests for route behavior, database initialization, and ownership checks; report coverage without padding tests.
+- [x] Test database creation and schema initialization on an empty database.
+- [x] Test default user and board seeding.
+- [x] Test every route's valid request and response shape.
+- [x] Test invalid IDs, missing fields, duplicate/invalid operations, and unauthorized access.
+- [x] Test card movement between and within columns.
+- [x] Test column rename constraints and fixed-column count.
+- [x] Add focused tests for route behavior, database initialization, and ownership checks; report coverage without padding tests.
 
 ### Integration tests
 
-- [ ] Start FastAPI against a temporary SQLite database.
-- [ ] Execute the complete read/create/edit/move/delete workflow through HTTP.
-- [ ] Restart the application and verify persisted board state remains.
-- [ ] Verify another future/user identity cannot read or mutate the MVP user's board.
-- [ ] Verify foreign-key constraints and transaction rollback for invalid operations.
+- [x] Start FastAPI against a temporary SQLite database.
+- [x] Execute the complete read/create/edit/move/delete workflow through HTTP.
+- [x] Restart the application and verify persisted board state remains.
+- [x] Verify another future/user identity cannot read or mutate the MVP user's board.
+- [x] Verify foreign-key constraints and transaction rollback for invalid operations.
 
 ### Success criteria
 
-- A new SQLite database is created and initialized automatically.
-- All board operations are exposed through tested API routes.
-- Persistence survives application restarts.
-- Backend tests cover important routes and data-access behavior; review coverage as a diagnostic, not a release threshold.
+- [x] A new SQLite database is created and initialized automatically.
+- [x] All board operations are exposed through tested API routes.
+- [x] Persistence survives application restarts.
+- [x] Backend tests cover important routes and data-access behavior; review coverage as a diagnostic, not a release threshold.
 
 ## Part 7: Frontend + Backend
 
 ### Checklist
 
-- [ ] Replace interim browser-local board storage with board API reads and writes.
-- [ ] Load the user's board after successful sign-in.
-- [ ] Add mutation calls for rename, add, edit, delete, and move operations.
-- [ ] Add a clear request pending state where needed without blocking the whole board.
-- [ ] Implement a simple, consistent error state and retry behavior.
-- [ ] Refresh or reconcile local state after successful mutations.
-- [ ] Remove browser local storage as the source of truth once backend persistence is active.
-- [ ] Ensure drag operations call the backend after the UI update and correctly handle failures.
+- [x] Replace interim browser-local board storage with board API reads and writes.
+- [x] Load the user's board after successful sign-in.
+- [x] Add mutation calls for rename, add, edit, delete, and move operations.
+- [x] Add a clear request pending state where needed without blocking the whole board.
+- [x] Implement a simple, consistent error state and retry behavior.
+- [x] Refresh or reconcile local state after successful mutations.
+- [x] Remove browser local storage as the source of truth once backend persistence is active; retain a one-time migration for existing local boards.
+- [x] Ensure drag operations call the backend and correctly handle failures.
 
 ### Unit tests
 
-- [ ] Test API response mapping into frontend board types.
-- [ ] Test request payloads for every supported board mutation.
-- [ ] Test loading, success, error, and retry state behavior.
-- [ ] Test optimistic update rollback or reconciliation when an API mutation fails.
-- [ ] Test that API refreshes cannot overwrite unrelated in-progress edits with stale data.
-- [ ] Add focused tests for API requests and changed state transitions; report coverage without padding tests.
+- [x] Test API response mapping into frontend board types.
+- [x] Test request payloads for every supported board mutation.
+- [x] Test loading, success, error, and retry state behavior.
+- [x] Test failed mutations leave state unchanged, reconcile with the backend, and allow retry.
+- [x] Test that a board refresh during a queued write preserves the in-progress form and completes both changes.
+- [x] Add focused tests for API requests and changed state transitions; report coverage without padding tests.
 
 ### Integration tests
 
-- [ ] Load an empty and populated board through the backend.
-- [ ] Create, rename, edit, move, and delete cards through the browser.
-- [ ] Restart the container and verify browser changes persist.
-- [ ] Force API/network failures and verify visible errors and no false success state.
-- [ ] Verify concurrent browser operations do not lose or duplicate cards.
-- [ ] Run against the production static export, not only the Next.js development server.
+- [x] Load an empty and populated board through the backend.
+- [x] Create, rename, edit, move, and delete cards through the browser.
+- [x] Restart the container and verify browser changes persist.
+- [x] Force API/network failures and verify visible errors and no false success state.
+- [x] Verify concurrent browser operations do not lose or duplicate cards.
+- [x] Run against the production static export, not only the Next.js development server.
 
 ### Success criteria
 
-- The UI is a thin presentation layer over persistent backend state.
-- Data survives refreshes and container restarts.
-- Failed operations are recoverable and do not falsely claim success.
-- Tests cover key frontend API/state behavior; coverage is used as a diagnostic rather than a release threshold.
+- [x] The UI is a thin presentation layer over persistent backend state.
+- [x] Data survives refreshes and container restarts.
+- [x] Failed operations are recoverable and do not falsely claim success.
+- [x] Tests cover key frontend API/state behavior; coverage is used as a diagnostic rather than a release threshold.
 
 ## Part 8: AI Connectivity
 

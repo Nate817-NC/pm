@@ -5,3 +5,10 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
+    environment:
+      DATABASE_PATH: /data/pm.sqlite3
+    volumes:
+      - pm-data:/data
+
+volumes:
+  pm-data:

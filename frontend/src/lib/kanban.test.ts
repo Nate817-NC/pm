@@ -1,9 +1,9 @@
-import { createId, moveCard, type Column } from "@/lib/kanban";
+import { moveCard, type Column } from "@/lib/kanban";
 
 describe("moveCard", () => {
   const baseColumns: Column[] = [
-    { id: "col-a", title: "A", cardIds: ["card-1", "card-2"] },
-    { id: "col-b", title: "B", cardIds: ["card-3"] },
+    { id: "col-a", key: "backlog", title: "A", cardIds: ["card-1", "card-2"] },
+    { id: "col-b", key: "review", title: "B", cardIds: ["card-3"] },
   ];
 
   it("reorders cards in the same column", () => {
@@ -25,9 +25,5 @@ describe("moveCard", () => {
 
   it("returns the board unchanged for unknown IDs", () => {
     expect(moveCard(baseColumns, "missing", "card-3")).toBe(baseColumns);
-  });
-
-  it("creates prefixed IDs", () => {
-    expect(createId("card")).toMatch(/^card-[a-z0-9]+$/);
   });
 });
