@@ -80,10 +80,88 @@ const dragCardTo = async (page: Page, title: string, columnKey: string) => {
   await expect(targetColumn.getByText(title, { exact: true })).toBeVisible();
 };
 
+type SnapshotBoard = {
+  columns: Array<{
+    id: string;
+    column_key: string;
+    title: string;
+    cards: Array<{
+      id: string;
+      column_id: string;
+      title: string;
+      details: string;
+      position: number;
+    }>;
+  }>;
+};
+
+let snapshotBoard: SnapshotBoard | null = null;
+
+const restoreBoard = async (page: Page) => {
+  if (!snapshotBoard) return;
+
+  await page.evaluate(async (savedBoard) => {
+    let session = await fetch("/api/auth/me");
+    if (!session.ok) {
+      await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "user", password: "password" }),
+      });
+    }
+
+    const currentResponse = await fetch("/api/board");
+    if (!currentResponse.ok) throw new Error("Unable to restore board.");
+    const current = await currentResponse.json();
+
+    for (const column of current.columns) {
+      for (const card of column.cards) {
+        await fetch(`/api/board/cards/${card.id}`, { method: "DELETE" });
+      }
+    }
+
+    for (const savedColumn of savedBoard.columns) {
+      const currentColumn = current.columns.find(
+        (column: { column_key: string }) =>
+          column.column_key === savedColumn.column_key
+      );
+      if (!currentColumn) throw new Error("Unable to restore fixed column.");
+
+      await fetch(`/api/board/columns/${currentColumn.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: savedColumn.title }),
+      });
+
+      for (const card of savedColumn.cards) {
+        await fetch(
+          `/api/board/columns/${currentColumn.id}/cards`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title: card.title,
+              details: card.details,
+            }),
+          }
+        );
+      }
+    }
+  }, snapshotBoard);
+};
+
 test.describe("signed-in board", () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
+    snapshotBoard = await page.evaluate(async () => {
+      const response = await fetch("/api/board");
+      return response.json();
+    });
     await resetBoard(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await restoreBoard(page);
   });
 
   test("loads an empty board from the backend", async ({ page }) => {
@@ -197,6 +275,91 @@ test.describe("signed-in board", () => {
     expect(
       await page.evaluate(() => localStorage.getItem("pm-kanban-board"))
     ).toBeNull();
+  });
+
+  test("sends chat messages and applies AI board responses", async ({ page }) => {
+    const board = await page.evaluate(async () => {
+      const response = await fetch("/api/board");
+      return response.json();
+    });
+    let history: Array<{ role: "user" | "assistant"; content: string }> = [];
+
+    await page.route("**/api/ai/chat/history", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ history }),
+      })
+    );
+    await page.route("**/api/ai/chat", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "Added the card.",
+          updates_applied: 1,
+          board: {
+            ...board,
+            columns: board.columns.map((column: { column_key: string; cards: unknown[] }) =>
+              column.column_key === "backlog"
+                ? {
+                    ...column,
+                    cards: [
+                      ...column.cards,
+                      {
+                        id: "ai-card",
+                        column_id: board.columns[0].id,
+                        title: "AI card",
+                        details: "Created by chat.",
+                        position: 0,
+                      },
+                    ],
+                  }
+                : column
+            ),
+          },
+          history: [
+            { role: "user", content: "Create an AI card" },
+            { role: "assistant", content: "Added the card." },
+          ],
+        }),
+      })
+    );
+
+    await page.getByLabel("Message").fill("Create an AI card");
+    await page.getByRole("button", { name: "Send" }).click();
+
+    await expect(page.getByText("Create an AI card", { exact: true })).toBeVisible();
+    await expect(page.getByText("Added the card.", { exact: true })).toBeVisible();
+    await expect(
+      page.getByTestId("column-backlog").getByText("AI card", { exact: true })
+    ).toBeVisible();
+
+    history = [
+      { role: "user", content: "Create an AI card" },
+      { role: "assistant", content: "Added the card." },
+    ];
+    await page.reload();
+    await expect(page.getByText("Added the card.", { exact: true })).toBeVisible();
+  });
+
+  test("shows AI service failure without changing the board", async ({ page }) => {
+    await page.route("**/api/ai/chat", (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "OpenRouter is not configured" }),
+      })
+    );
+
+    await page.getByLabel("Message").fill("Create a card");
+    await page.getByRole("button", { name: "Send" }).click();
+
+    await expect(
+      page.getByText("OpenRouter is not configured", { exact: true })
+    ).toBeVisible();
+    await expect(page.locator('[data-testid^="card-"]')).toHaveCount(0);
+    await expect(page.getByText("Thinking...")).toHaveCount(0);
   });
 
   test("does not lose concurrent writes from two browser tabs", async ({ page }) => {

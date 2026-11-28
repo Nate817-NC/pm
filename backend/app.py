@@ -133,7 +133,10 @@ AIUpdate = (
 class StructuredAIResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    message: str = Field(min_length=1)
+    message: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1),
+    ]
     updates: list[AIUpdate] = Field(default_factory=list)
 
 
@@ -897,6 +900,30 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             "history": [
                 {"role": row["role"], "content": row["content"]}
                 for row in persisted_history
+            ],
+        }
+
+    @application.get("/api/ai/chat/history")
+    def ai_chat_history(
+        request: Request,
+        connection: sqlite3.Connection = Depends(get_connection),
+    ) -> dict[str, list[dict[str, str]]]:
+        username = require_user(request)
+        rows = connection.execute(
+            """
+            SELECT messages.role, messages.content
+            FROM conversation_messages AS messages
+            JOIN conversations ON conversations.id = messages.conversation_id
+            JOIN users ON users.id = conversations.user_id
+            WHERE users.username = ?
+            ORDER BY messages.position
+            """,
+            (username,),
+        ).fetchall()
+        return {
+            "history": [
+                {"role": row["role"], "content": row["content"]}
+                for row in rows
             ],
         }
 

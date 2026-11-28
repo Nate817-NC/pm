@@ -776,6 +776,227 @@ def test_ai_chat_applies_mixed_updates_atomically(
     assert after_failure["columns"][3]["cards"] == []
 
 
+def test_ai_chat_persists_successful_create_edit_move_and_delete_batch(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    board = client.get("/api/board").json()
+    backlog_id = board["columns"][0]["id"]
+    review_id = board["columns"][3]["id"]
+    cards = {
+        title: client.post(
+            f"/api/board/columns/{backlog_id}/cards",
+            json={"title": title, "details": "Original"},
+        ).json()
+        for title in ("Edit me", "Move me", "Delete me")
+    }
+
+    class SuccessfulBatchService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            return {
+                "message": "Applied four changes.",
+                "updates": [
+                    {
+                        "operation": "create",
+                        "column_id": backlog_id,
+                        "title": "New AI task",
+                        "details": "Created",
+                    },
+                    {
+                        "operation": "edit",
+                        "card_id": cards["Edit me"]["id"],
+                        "title": "Edited by AI",
+                        "details": "Updated",
+                    },
+                    {
+                        "operation": "move",
+                        "card_id": cards["Move me"]["id"],
+                        "column_id": review_id,
+                        "position": 0,
+                    },
+                    {
+                        "operation": "delete",
+                        "card_id": cards["Delete me"]["id"],
+                    },
+                ],
+            }
+
+    monkeypatch.setattr(app_module, "OpenRouterService", SuccessfulBatchService)
+
+    response = client.post("/api/ai/chat", json={"message": "Update my tasks"})
+
+    assert response.status_code == 200
+    assert response.json()["updates_applied"] == 4
+    updated_board = response.json()["board"]
+    assert [
+        (card["title"], card["details"], card["position"])
+        for card in updated_board["columns"][0]["cards"]
+    ] == [
+        ("Edited by AI", "Updated", 0),
+        ("New AI task", "Created", 1),
+    ]
+    assert [
+        (card["title"], card["position"])
+        for card in updated_board["columns"][3]["cards"]
+    ] == [("Move me", 0)]
+
+
+@pytest.mark.parametrize(
+    ("operation", "target"),
+    [
+        ("create", "missing"),
+        ("create", "foreign"),
+        ("edit", "missing"),
+        ("edit", "foreign"),
+        ("move", "foreign"),
+        ("delete", "foreign"),
+    ],
+)
+def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
+    client: TestClient,
+    database_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    target: str,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    board_before = client.get("/api/board").json()
+    connection = connect_database(database_path)
+    try:
+        connection.execute(
+            "INSERT INTO users (id, username) VALUES ('private-user', 'private')"
+        )
+        connection.execute(
+            "INSERT INTO boards (id, user_id, title) "
+            "VALUES ('private-board', 'private-user', 'Private board')"
+        )
+        connection.execute(
+            """
+            INSERT INTO board_columns (id, board_id, column_key, position, title)
+            VALUES ('private-column', 'private-board', 'backlog', 0, 'Private')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO cards (id, column_id, title, position)
+            VALUES ('private-card', 'private-column', 'Private card', 0)
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    target_id = (
+        "private-column" if operation == "create" else "private-card"
+    ) if target == "foreign" else "unknown-id"
+    if operation == "create":
+        update: dict[str, object] = {
+            "operation": "create",
+            "column_id": target_id,
+            "title": "Unauthorized card",
+        }
+    elif operation == "move":
+        update = {
+            "operation": "move",
+            "card_id": target_id,
+            "column_id": board_before["columns"][0]["id"],
+            "position": 0,
+        }
+    elif operation == "delete":
+        update = {"operation": "delete", "card_id": target_id}
+    else:
+        update = {
+            "operation": "edit",
+            "card_id": target_id,
+            "title": "Unauthorized edit",
+        }
+
+    class UnauthorizedUpdateService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            return {"message": "Attempting an update.", "updates": [update]}
+
+    monkeypatch.setattr(app_module, "OpenRouterService", UnauthorizedUpdateService)
+
+    response = client.post("/api/ai/chat", json={"message": "Change a card"})
+
+    assert response.status_code == 404
+    assert client.get("/api/board").json() == board_before
+    assert client.get("/api/ai/chat/history").json() == {"history": []}
+
+
+@pytest.mark.parametrize(
+    "structured_response",
+    [
+        {"message": " ", "updates": []},
+        {"message": "Invalid", "updates": [{"operation": "unsupported"}]},
+        {
+            "message": "Invalid",
+            "updates": [{
+                "operation": "create",
+                "column_id": "column",
+                "title": "",
+                "extra": "forbidden",
+            }],
+        },
+        {
+            "message": "Invalid",
+            "updates": [{"operation": "edit", "card_id": "card"}],
+        },
+        {
+            "message": "Invalid",
+            "updates": [{
+                "operation": "move",
+                "card_id": "card",
+                "column_id": "column",
+                "position": -1,
+            }],
+        },
+    ],
+)
+def test_ai_chat_rejects_malformed_structured_updates(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    structured_response: dict[str, object],
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    board_before = client.get("/api/board").json()
+
+    class InvalidStructuredService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            return structured_response
+
+    monkeypatch.setattr(app_module, "OpenRouterService", InvalidStructuredService)
+
+    response = client.post("/api/ai/chat", json={"message": "Apply this"})
+
+    assert response.status_code == 502
+    assert "secret" not in response.text.lower()
+    assert client.get("/api/board").json() == board_before
+    assert client.get("/api/ai/chat/history").json() == {"history": []}
+
+
 def test_ai_chat_malformed_output_leaves_board_and_history_unchanged(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -811,6 +1032,34 @@ def test_ai_chat_malformed_output_leaves_board_and_history_unchanged(
         ).fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_ai_chat_provider_failure_is_safe_and_does_not_persist(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    board_before = client.get("/api/board").json()
+
+    class FailedService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            raise OpenRouterError(504, "OpenRouter request timed out")
+
+    monkeypatch.setattr(app_module, "OpenRouterService", FailedService)
+
+    response = client.post("/api/ai/chat", json={"message": "Do not apply"})
+
+    assert response.status_code == 504
+    assert response.json() == {"detail": "OpenRouter request timed out"}
+    assert client.get("/api/board").json() == board_before
+    assert client.get("/api/ai/chat/history").json() == {"history": []}
 
 
 def test_ai_chat_history_includes_previous_messages(
@@ -904,3 +1153,34 @@ def test_openrouter_structured_request(
     assert b'"response_format"' in body
     assert b'"strict":true' in body
     assert b'"test/model"' in body
+
+
+def test_ai_chat_history_is_user_scoped_and_persisted(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+
+    class HistoryService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            return {"message": "Stored", "updates": []}
+
+    monkeypatch.setattr(app_module, "OpenRouterService", HistoryService)
+    client.post("/api/ai/chat", json={"message": "Persist this"})
+
+    history = client.get("/api/ai/chat/history")
+    assert history.status_code == 200
+    assert history.json()["history"] == [
+        {"role": "user", "content": "Persist this"},
+        {"role": "assistant", "content": "Stored"},
+    ]
+
+    client.post("/api/auth/logout")
+    assert client.get("/api/ai/chat/history").status_code == 401

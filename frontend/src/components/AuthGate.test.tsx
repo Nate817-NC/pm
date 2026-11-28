@@ -43,6 +43,7 @@ describe("AuthGate", () => {
       .mockResolvedValueOnce(response(401))
       .mockResolvedValueOnce(response(200))
       .mockResolvedValueOnce(response(200, emptyBoard))
+      .mockResolvedValueOnce(response(200, { history: [] }))
       .mockResolvedValueOnce(response(200));
     vi.stubGlobal("fetch", fetchMock);
     render(<AuthGate />);

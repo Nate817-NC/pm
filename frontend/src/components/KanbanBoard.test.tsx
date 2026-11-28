@@ -58,6 +58,7 @@ describe("KanbanBoard", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ history: [] }))
       .mockResolvedValueOnce(jsonResponse({ id: "column-backlog", title: "Planning" }))
       .mockResolvedValueOnce(jsonResponse(updatedBoard));
     await renderBoard(fetchMock);
@@ -70,7 +71,7 @@ describe("KanbanBoard", () => {
     fireEvent.blur(input);
 
     expect(await screen.findByDisplayValue("Planning")).toBeInTheDocument();
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
       method: "PATCH",
       body: JSON.stringify({ title: "Planning" }),
     });
@@ -88,6 +89,7 @@ describe("KanbanBoard", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ history: [] }))
       .mockResolvedValueOnce(jsonResponse(createdCard, 201))
       .mockResolvedValueOnce(jsonResponse(populatedBoard))
       .mockResolvedValueOnce(jsonResponse({ status: "deleted" }))
@@ -105,11 +107,11 @@ describe("KanbanBoard", () => {
       within(column).getByRole("button", { name: "Delete New card" })
     );
     expect(await within(column).queryByText("New card")).not.toBeInTheDocument();
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
       method: "POST",
       body: JSON.stringify({ title: "New card", details: "Notes" }),
     });
-    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: "DELETE" });
+    expect(fetchMock.mock.calls[4][1]).toMatchObject({ method: "DELETE" });
   });
 
   it("edits a card only after the backend confirms the change", async () => {
@@ -124,6 +126,7 @@ describe("KanbanBoard", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(makeBoard([original])))
+      .mockResolvedValueOnce(jsonResponse({ history: [] }))
       .mockResolvedValueOnce(jsonResponse(updated))
       .mockResolvedValueOnce(jsonResponse(makeBoard([updated])));
     await renderBoard(fetchMock);
@@ -135,7 +138,7 @@ describe("KanbanBoard", () => {
     await userEvent.click(within(card).getByRole("button", { name: "Save" }));
 
     expect(await within(card).findByText("Updated")).toBeInTheDocument();
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
       method: "PATCH",
       body: JSON.stringify({ title: "Updated", details: "Details" }),
     });
@@ -160,6 +163,7 @@ describe("KanbanBoard", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ history: [] }))
       .mockImplementationOnce(() => renameResponse)
       .mockResolvedValueOnce(jsonResponse(renamedBoard))
       .mockResolvedValueOnce(jsonResponse(createdCard, 201))
@@ -177,18 +181,19 @@ describe("KanbanBoard", () => {
     await userEvent.type(within(column).getByPlaceholderText("Card title"), "Queued card");
     await userEvent.click(within(column).getByRole("button", { name: /add card/i }));
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     resolveRename(jsonResponse({ id: "column-backlog", title: "Planning" }));
 
     expect(await within(column).findByText("Queued card")).toBeInTheDocument();
     expect(within(column).getByLabelText("Column title")).toHaveValue("Planning");
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it("shows failed writes, reconciles from the server, and allows retry", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ history: [] }))
       .mockResolvedValueOnce(jsonResponse({ detail: "Service unavailable" }, 503))
       .mockResolvedValueOnce(jsonResponse(makeBoard()))
       .mockResolvedValueOnce(jsonResponse(makeBoard()));

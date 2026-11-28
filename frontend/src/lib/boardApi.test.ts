@@ -8,6 +8,8 @@ import {
   moveCard,
   parseBoardResponse,
   renameColumn,
+  getChatHistory,
+  sendChatMessage,
 } from "@/lib/boardApi";
 
 const makeResponse = (body: unknown, status = 200) =>
@@ -144,5 +146,41 @@ describe("boardApi", () => {
       status: 404,
     } satisfies Partial<BoardApiError>);
     await expect(getBoard()).rejects.toThrow("network unavailable");
+  });
+
+  it("loads history and maps structured AI chat responses", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        makeResponse({
+          history: [{ role: "user", content: "Hello" }, { role: "assistant", content: "Hi" }],
+        })
+      )
+      .mockResolvedValueOnce(
+        makeResponse({
+          message: "Created the card",
+          updates_applied: 1,
+          board: emptyBoardResponse(),
+          history: [{ role: "user", content: "Create a card" }, { role: "assistant", content: "Created the card" }],
+        })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getChatHistory()).resolves.toEqual([
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "Hi" },
+    ]);
+    await expect(sendChatMessage("Create a card")).resolves.toMatchObject({
+      message: "Created the card",
+      updatesApplied: 1,
+      history: [
+        { role: "user", content: "Create a card" },
+        { role: "assistant", content: "Created the card" },
+      ],
+    });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ message: "Create a card" }),
+    });
   });
 });

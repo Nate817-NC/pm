@@ -311,9 +311,9 @@
 
 - [x] Test board JSON serialization and history context assembly.
 - [x] Test valid structured responses for text-only replies.
-- [x] Test create, edit, move, and delete update payloads.
+- [x] Test successful AI create, edit, move, and delete operations, including a mixed batch.
 - [x] Test mixed updates containing one or more operations.
-- [x] Test malformed output, unknown card or column IDs, invalid fields, and unsupported operations.
+- [x] Test malformed output, unknown card and column IDs, invalid fields, and unsupported operations comprehensively.
 - [x] Test transactional rollback when any operation in a batch fails.
 - [x] Add focused tests for structured responses, invalid updates, and transaction behavior; report coverage without padding tests.
 
@@ -321,10 +321,12 @@
 
 - [x] Send a real AI request containing board JSON and verify a valid structured response.
 - [x] Exercise text-only conversation with no board changes.
-- [x] Create one card and edit, move, or delete an existing card through the AI response.
-- [x] Execute a mixed batch and verify all valid operations persist atomically.
-- [x] Repeat requests and verify conversation history affects the response where relevant.
+- [ ] Create a card and edit, move, or delete an existing card through a real AI response.
+- [x] Execute a successful mixed batch and verify all operations persist atomically.
+- [ ] Repeat real AI requests and verify conversation history affects the response where relevant.
 - [x] Simulate malformed AI output and verify the board remains unchanged.
+
+The real provider has been tested for connectivity and a text-only structured chat response. AI mutation and successful-batch coverage currently uses mocked responses or rollback cases.
 
 ### Success criteria
 
@@ -337,46 +339,48 @@
 
 ### Checklist
 
-- [ ] Add a beautiful responsive sidebar matching the existing design system.
-- [ ] Show the user's conversation history and distinguish AI and user messages.
-- [ ] Add text entry, send, pending, retry, and error states.
-- [ ] Call the structured AI backend with the current board context.
-- [ ] Refresh or reconcile the board automatically when the AI returns an update.
-- [ ] Prevent duplicate sends while a response is pending.
-- [ ] Preserve usability on representative mobile and desktop viewport sizes.
+- [x] Add a beautiful responsive sidebar matching the existing design system.
+- [x] Show the user's conversation history and distinguish AI and user messages.
+- [x] Add text entry, send, pending, retry, and error states.
+- [x] Call the structured AI backend with the current board context.
+- [x] Refresh or reconcile the board automatically when the AI returns an update.
+- [x] Prevent duplicate sends while a response is pending.
+- [x] Preserve usability on representative mobile and desktop viewport sizes.
 
 ### Unit tests
 
-- [ ] Test message rendering and conversation state updates.
-- [ ] Test send validation and disabled/pending behavior.
-- [ ] Test API success, text-only success, board-update success, and error paths.
-- [ ] Test board refresh after structured updates.
-- [ ] Test retry without duplicating the previous user message.
-- [ ] Add focused tests for chat state, request outcomes, and board refresh; report coverage without padding tests.
+- [x] Test message rendering and conversation state updates.
+- [x] Test send validation and disabled/pending behavior.
+- [x] Test API success, text-only success, board-update success, and error paths.
+- [x] Test board refresh after structured updates.
+- [x] Test retry without duplicating the previous user message.
+- [x] Add focused tests for chat state, request outcomes, and board refresh; report coverage without padding tests.
 
 ### Integration tests
 
-- [ ] Send a chat message and receive a visible AI response.
-- [ ] Ask the AI to create a card and verify it appears immediately after backend confirmation.
+- [x] Send a chat message and receive a visible AI response.
+- [x] Ask the AI to create a card and verify it appears immediately after backend confirmation.
 - [ ] Ask the AI to edit, move, or delete cards and verify the board updates.
 - [ ] Request multiple changes in one message and verify each operation.
-- [ ] Simulate service failure and verify the board remains unchanged and the UI reports an error.
-- [ ] Reload and verify persisted conversation and board state behave as designed.
+- [x] Simulate service failure and verify the board remains unchanged and the UI reports an error.
+- [x] Reload and verify persisted conversation and board state behave as designed.
+
+Playwright chat coverage stubs the AI endpoints to test the UI; a real-provider browser workflow remains unverified.
 
 ### Success criteria
 
-- The sidebar supports complete user-to-AI conversation.
-- AI board updates appear automatically and match persisted backend state.
-- Chat and board failures are visible, recoverable, and do not corrupt board data.
-- Tests cover important frontend chat behavior; coverage is used as a diagnostic rather than a release threshold.
+- [x] The sidebar supports complete user-to-AI conversation.
+- [ ] AI board updates appear automatically and match persisted backend state through a real provider workflow.
+- [x] Chat and board failures are visible, recoverable, and do not corrupt board data.
+- [x] Tests cover important frontend chat behavior; coverage is used as a diagnostic rather than a release threshold.
 
 ## MVP release checklist
 
-- [ ] Docker build succeeds with no missing runtime dependencies.
+- [x] Docker build succeeds with no missing runtime dependencies.
 - [ ] Start and stop scripts work on Mac, Windows, and Linux where available.
 - [ ] Sign-in, Kanban operations, persistence, and AI chat work end to end.
 - [ ] Review unit coverage and address meaningful untested risks; do not add tests solely to meet a percentage.
-- [ ] Robust integration tests pass against the containerized application.
-- [ ] SQLite data persists across container restarts.
-- [ ] No API key or secret is exposed in source, logs, browser responses, or test output.
+- [x] Robust integration tests pass against the containerized application.
+- [x] SQLite data persists across container restarts.
+- [x] No API key or secret is exposed in source, logs, browser responses, or test output.
 - [ ] Documentation and README setup instructions are concise and accurate.

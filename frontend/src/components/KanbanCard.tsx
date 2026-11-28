@@ -97,8 +97,8 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
           </div>
         </form>
       ) : (
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className="flex min-h-[150px] flex-col justify-between gap-4">
+          <div className="min-w-0">
             <h4 className="font-display text-base font-semibold text-[var(--navy-dark)]">
               {card.title}
             </h4>
@@ -106,11 +106,11 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
               {card.details}
             </p>
           </div>
-          <div className="flex flex-col items-end gap-1">
+          <div className="grid grid-cols-3 items-center gap-1 border-t border-[var(--stroke)] pt-3">
             <button
               type="button"
               onClick={() => setIsEditing(true)}
-              className="rounded-full border border-transparent px-2 py-1 text-xs font-semibold text-[var(--primary-blue)] hover:border-[var(--stroke)]"
+              className="w-full rounded-full border border-transparent px-2 py-2 text-xs font-semibold text-[var(--primary-blue)] hover:border-[var(--stroke)]"
               aria-label={`Edit ${card.title}`}
             >
               Edit
@@ -119,7 +119,7 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
               type="button"
               onClick={() => void handleDelete()}
               disabled={isDeleting}
-              className="rounded-full border border-transparent px-2 py-1 text-xs font-semibold text-[var(--gray-text)] hover:border-[var(--stroke)]"
+              className="w-full rounded-full border border-transparent px-2 py-2 text-xs font-semibold text-[var(--gray-text)] hover:border-[var(--stroke)]"
               aria-label={`Delete ${card.title}`}
             >
               Remove
@@ -127,7 +127,7 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
             <button
               type="button"
               {...listeners}
-              className="cursor-grab rounded-full border border-[var(--stroke)] px-2 py-1 text-xs font-semibold text-[var(--gray-text)]"
+              className="w-full cursor-grab rounded-full border border-[var(--stroke)] px-2 py-2 text-xs font-semibold text-[var(--gray-text)]"
               aria-label={`Move ${card.title}`}
             >
               Move

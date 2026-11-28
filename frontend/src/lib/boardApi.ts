@@ -15,6 +15,18 @@ export class BoardApiError extends Error {
   }
 }
 
+export type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type AIChatResult = {
+  message: string;
+  updatesApplied: number;
+  board: BoardData;
+  history: ChatMessage[];
+};
+
 const errorMessage = async (response: Response): Promise<string> => {
   try {
     const body: unknown = await response.json();
@@ -51,6 +63,50 @@ const request = async (
     return null;
   }
   return response.json();
+};
+
+const parseChatMessages = (value: unknown): ChatMessage[] => {
+  if (!Array.isArray(value)) {
+    throw new Error("The server returned invalid conversation history.");
+  }
+  return value.map((message) => {
+    if (
+      !isRecord(message) ||
+      (message.role !== "user" && message.role !== "assistant") ||
+      typeof message.content !== "string"
+    ) {
+      throw new Error("The server returned invalid conversation history.");
+    }
+    return { role: message.role, content: message.content };
+  });
+};
+
+export const getChatHistory = async (): Promise<ChatMessage[]> => {
+  const value = await request("/api/ai/chat/history");
+  if (!isRecord(value) || !("history" in value)) {
+    throw new Error("The server returned invalid conversation history.");
+  }
+  return parseChatMessages(value.history);
+};
+
+export const sendChatMessage = async (
+  message: string
+): Promise<AIChatResult> => {
+  const value = await request("/api/ai/chat", "POST", { message });
+  if (
+    !isRecord(value) ||
+    typeof value.message !== "string" ||
+    typeof value.updates_applied !== "number" ||
+    !("board" in value)
+  ) {
+    throw new Error("The server returned an invalid AI response.");
+  }
+  return {
+    message: value.message,
+    updatesApplied: value.updates_applied,
+    board: parseBoardResponse(value.board),
+    history: parseChatMessages(value.history),
+  };
 };
 
 export const parseBoardResponse = (value: unknown): BoardData => {
