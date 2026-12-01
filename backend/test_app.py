@@ -537,7 +537,7 @@ def test_ai_connectivity_success(
 
     class SuccessfulService:
         def __init__(self, model: str, timeout_seconds: float) -> None:
-            assert model == "nvidia/nemotron-3-ultra-550b-a55b:free"
+            assert model == "nvidia/nemotron-3.5-super-vl:free"
             assert timeout_seconds == 30
 
         def ask(self, prompt: str) -> str:
@@ -551,7 +551,7 @@ def test_ai_connectivity_success(
     assert response.status_code == 200
     assert response.json() == {
         "answer": "4",
-        "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "model": "nvidia/nemotron-3.5-super-vl:free",
     }
 
 
@@ -697,7 +697,7 @@ def test_ai_chat_text_only_persists_history(
     messages = captured["messages"]
     assert isinstance(messages, list)
     assert "Current board JSON:" in messages[1]["content"]
-    assert captured["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+    assert captured["model"] == "nvidia/nemotron-3.5-super-vl:free"
     assert captured["timeout"] == 30
     assert isinstance(captured["schema"], dict)
 

@@ -269,7 +269,7 @@
 
 - [x] Add a backend OpenRouter client.
 - [x] Read `OPENROUTER_API_KEY` from the root `.env` file or container environment.
-- [x] Configure `nvidia/nemotron-3-ultra-550b-a55b:free` as the model.
+- [x] Configure `nvidia/nemotron-3.5-super-vl:free` as the model (originally `nvidia/nemotron-3-ultra-550b-a55b:free`).
 - [x] Add a minimal authenticated AI endpoint for connectivity testing.
 - [x] Define timeout and non-sensitive error handling.
 - [x] Do not log API keys or full secret-bearing configuration.
@@ -326,7 +326,7 @@
 - [x] Repeat real AI requests and verify conversation history affects the response where relevant.
 - [x] Simulate malformed AI output and verify the board remains unchanged.
 
-Real-provider API requests have created, edited, moved, and deleted cards, applied three-operation batches, and used conversation history. The model is not fully reliable: one batch placed its own reasoning text in a card's details and dropped the remaining operations. This passes schema validation.
+Real-provider API requests have created, edited, moved, and deleted cards, applied three-operation batches, and used conversation history. The original model was not fully reliable: one batch placed its own reasoning text in a card's details and dropped the remaining operations. This passes schema validation.
 
 ### Success criteria
 
@@ -367,10 +367,10 @@ Real-provider API requests have created, edited, moved, and deleted cards, appli
 
 Playwright chat coverage stubs the AI endpoints. Real-provider browser runs compared the UI with persisted state after each request:
 
-- Configured model (`nvidia/nemotron-3-ultra-550b-a55b:free`): create, edit, move, and history use passed. The one multi-change request failed with `404 Card not found` and rolled back; the cause was not captured and 16 later API repeats, split between two message orders, succeeded. Delete passed through the API only.
-- `nvidia/nemotron-3.5-super-vl:free`, swapped in only inside a temporary test container: create, edit, move, delete, three-change batch, history use, and persistence across a container restart passed in both of two runs.
+- Original model (`nvidia/nemotron-3-ultra-550b-a55b:free`): create, edit, move, and history use passed. The one multi-change request failed with `404 Card not found` and rolled back; the cause was not captured and 16 later API repeats, split between two message orders, succeeded. Delete passed through the API only.
+- Current model (`nvidia/nemotron-3.5-super-vl:free`), first tested in a temporary container: create, edit, move, delete, three-change batch, history use, and persistence across a container restart passed in both of two runs.
 
-The multi-change and end-to-end items were closed with the second model. They show that the application handles these workflows, not that the configured model is reliable.
+The multi-change and end-to-end items were closed with the current model, which then replaced the original.
 
 ### Success criteria
 
@@ -390,4 +390,4 @@ The multi-change and end-to-end items were closed with the second model. They sh
 - [x] No API key or secret is exposed in source, logs, browser responses, or test output.
 - [x] Documentation and README setup instructions are concise and accurate.
 
-Scripts were run in PowerShell, Command Prompt, Git Bash, and a Linux container; no Mac was available. Sign-in, Kanban operations, and persistence passed end to end; AI chat passed with the substitute model described in Part 10.
+Scripts were run in PowerShell, Command Prompt, Git Bash, and a Linux container; no Mac was available. Sign-in, Kanban operations, and persistence passed end to end; AI chat passed with the current model described in Part 10.

@@ -37,7 +37,7 @@ ChatText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)
 ]
 CardId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 OPENROUTER_TIMEOUT_SECONDS = 30
 
 
