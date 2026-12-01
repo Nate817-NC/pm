@@ -2,6 +2,8 @@
 
 ## Run locally
 
+Requires Docker and a `.env` file in the project root containing `OPENROUTER_API_KEY=<key>`.
+
 Windows PowerShell:
 
 ```powershell

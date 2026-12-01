@@ -19,7 +19,7 @@ The database constraints prevent duplicate stages and positions and restrict col
 
 Store the database at `/data/pm.sqlite3` in a named Docker volume so replacing the container does not erase the board. On every connection, enable foreign keys and set a 5-second busy timeout.
 
-Use SQLite `PRAGMA user_version` for schema versioning. A new database starts at version 0; initialization creates schema version 1 and seeds the MVP user, their board, and fixed columns atomically. If initialization fails, roll back and report the error. If the database has a newer unsupported version, stop startup with an explicit error rather than silently changing or resetting it. Future schema changes should be numbered, forward-only migrations; do not drop or recreate user data as a migration shortcut.
+Use SQLite `PRAGMA user_version` for schema versioning. A new database starts at version 0; initialization creates schema version 2 and seeds the MVP user, their board, and fixed columns atomically. A version 1 database gains the conversation tables. If initialization fails, roll back and report the error. If the database has a newer unsupported version, stop startup with an explicit error rather than silently changing or resetting it. Future schema changes should be numbered, forward-only migrations; do not drop or recreate user data as a migration shortcut.
 
 Open and close a SQLite connection per request, enable foreign keys, and use a five-second busy timeout. Set `check_same_thread=False` because FastAPI may finalize a synchronous yielded dependency on a different worker thread from the one that created it; connections are not shared across requests.
 
@@ -42,7 +42,7 @@ Every query or mutation must scope through the authenticated user's board. Knowi
 
 ## HTTP API
 
-All board routes require the signed-in session:
+All board and AI routes require the signed-in session:
 
 - `GET /api/board`
 - `POST /api/board/import` for one-time migration of the interim browser-saved board to an empty backend board
@@ -51,6 +51,9 @@ All board routes require the signed-in session:
 - `PATCH /api/board/cards/{card_id}` to edit a card
 - `DELETE /api/board/cards/{card_id}` to delete a card
 - `PUT /api/board/cards/{card_id}/position` with `column_id` and `position` to move or reorder a card
+- `POST /api/ai/chat` with `message` (up to 5000 characters) to chat and apply AI card updates
+- `GET /api/ai/chat/history` to read the conversation
+- `POST /api/ai/connectivity` to test the AI provider
 
 The board response contains ordered columns and each column's ordered cards. Validation, not-found, and unauthenticated responses are JSON.
 

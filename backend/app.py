@@ -33,6 +33,9 @@ BoardTitle = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
 ]
 CardDetails = Annotated[str, StringConstraints(max_length=5000)]
+ChatText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)
+]
 CardId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 OPENROUTER_TIMEOUT_SECONDS = 30
@@ -79,7 +82,7 @@ class LegacyBoardImportRequest(BaseModel):
 
 
 class AIChatRequest(BaseModel):
-    message: BoardTitle
+    message: ChatText
 
 
 class CreateCardUpdate(BaseModel):

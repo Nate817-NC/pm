@@ -1184,3 +1184,160 @@ def test_ai_chat_history_is_user_scoped_and_persisted(
 
     client.post("/api/auth/logout")
     assert client.get("/api/ai/chat/history").status_code == 401
+
+
+def structured_service(response: dict[str, object]) -> type:
+    class StructuredService:
+        def __init__(self, model: str, timeout_seconds: float) -> None:
+            pass
+
+        def ask_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: dict[str, object],
+        ) -> dict[str, object]:
+            return response
+
+    return StructuredService
+
+
+def test_ai_chat_message_length_limits(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    monkeypatch.setattr(
+        app_module,
+        "OpenRouterService",
+        structured_service({"message": "Received", "updates": []}),
+    )
+
+    accepted = client.post("/api/ai/chat", json={"message": "a" * 5000})
+    assert accepted.status_code == 200
+    assert accepted.json()["history"][0]["content"] == "a" * 5000
+    for message in ("a" * 5001, "   "):
+        rejected = client.post("/api/ai/chat", json={"message": message})
+        assert rejected.status_code == 422
+
+
+def test_ai_chat_reorders_within_column_and_rejects_invalid_positions(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    columns = client.get("/api/board").json()["columns"]
+    backlog_id, review_id = columns[0]["id"], columns[3]["id"]
+    first, second, third = (
+        client.post(
+            f"/api/board/columns/{backlog_id}/cards", json={"title": title}
+        ).json()["id"]
+        for title in ("First", "Second", "Third")
+    )
+
+    def move(column_id: str, position: int) -> httpx.Response:
+        monkeypatch.setattr(
+            app_module,
+            "OpenRouterService",
+            structured_service({
+                "message": "Moved",
+                "updates": [{
+                    "operation": "move",
+                    "card_id": third,
+                    "column_id": column_id,
+                    "position": position,
+                }],
+            }),
+        )
+        return client.post("/api/ai/chat", json={"message": "Move Third"})
+
+    moved = move(backlog_id, 0)
+    assert moved.status_code == 200
+    cards = moved.json()["board"]["columns"][0]["cards"]
+    assert [card["id"] for card in cards] == [third, first, second]
+    assert [card["position"] for card in cards] == [0, 1, 2]
+
+    for column_id, position in ((backlog_id, 3), (review_id, 1)):
+        assert move(column_id, position).status_code == 422
+    assert client.get("/api/board").json() == moved.json()["board"]
+    history = client.get("/api/ai/chat/history").json()["history"]
+    assert history == moved.json()["history"]
+
+
+@pytest.mark.parametrize(
+    ("status_code", "body", "expected_detail"),
+    [
+        (429, {"error": "rate limited"}, "OpenRouter rejected the request"),
+        (200, {"unexpected": True}, "OpenRouter returned an invalid response"),
+        (
+            200,
+            {"choices": [{"message": {"content": None}}]},
+            "OpenRouter returned an invalid response",
+        ),
+        (
+            200,
+            {"choices": [{"message": {"content": "not json"}}]},
+            "OpenRouter returned malformed structured output",
+        ),
+        (
+            200,
+            {"choices": [{"message": {"content": "[]"}}]},
+            "OpenRouter returned malformed structured output",
+        ),
+    ],
+)
+def test_openrouter_structured_response_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+    body: dict[str, object],
+    expected_detail: str,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(status_code, json=body)
+    )
+
+    with httpx.Client(transport=transport) as http_client:
+        with pytest.raises(OpenRouterError) as raised:
+            OpenRouterService("test/model", 30, http_client).ask_structured([], {})
+
+    assert raised.value.status_code == 502
+    assert raised.value.detail == expected_detail
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected_status", "expected_detail"),
+    [
+        (httpx.ReadTimeout("timed out"), 504, "OpenRouter request timed out"),
+        (httpx.ConnectError("refused"), 502, "OpenRouter is unavailable"),
+    ],
+)
+def test_openrouter_structured_network_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    exception: httpx.HTTPError,
+    expected_status: int,
+    expected_detail: str,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exception
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with pytest.raises(OpenRouterError) as raised:
+            OpenRouterService("test/model", 30, http_client).ask_structured([], {})
+
+    assert raised.value.status_code == expected_status
+    assert raised.value.detail == expected_detail
+
+
+def test_openrouter_structured_missing_key(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr("backend.openrouter.ROOT_ENV_PATH", tmp_path / "missing.env")
+
+    with pytest.raises(OpenRouterError) as raised:
+        OpenRouterService("test/model", 30).ask_structured([], {})
+
+    assert raised.value.status_code == 503

@@ -58,7 +58,7 @@
 - [x] Start the container and verify `/` returns HTTP 200.
 - [x] Verify the example static page can call the API successfully.
 - [x] Stop the container and verify its process/container is removed or stopped.
-- [ ] Repeat start/stop smoke coverage on each available target platform.
+- [x] Repeat start/stop smoke coverage on each available target platform.
 
 ### Success criteria
 
@@ -321,12 +321,12 @@
 
 - [x] Send a real AI request containing board JSON and verify a valid structured response.
 - [x] Exercise text-only conversation with no board changes.
-- [ ] Create a card and edit, move, or delete an existing card through a real AI response.
+- [x] Create a card and edit, move, or delete an existing card through a real AI response.
 - [x] Execute a successful mixed batch and verify all operations persist atomically.
-- [ ] Repeat real AI requests and verify conversation history affects the response where relevant.
+- [x] Repeat real AI requests and verify conversation history affects the response where relevant.
 - [x] Simulate malformed AI output and verify the board remains unchanged.
 
-The real provider has been tested for connectivity and a text-only structured chat response. AI mutation and successful-batch coverage currently uses mocked responses or rollback cases.
+Real-provider API requests have created, edited, moved, and deleted cards, applied three-operation batches, and used conversation history. The model is not fully reliable: one batch placed its own reasoning text in a card's details and dropped the remaining operations. This passes schema validation.
 
 ### Success criteria
 
@@ -360,27 +360,34 @@ The real provider has been tested for connectivity and a text-only structured ch
 
 - [x] Send a chat message and receive a visible AI response.
 - [x] Ask the AI to create a card and verify it appears immediately after backend confirmation.
-- [ ] Ask the AI to edit, move, or delete cards and verify the board updates.
-- [ ] Request multiple changes in one message and verify each operation.
+- [x] Ask the AI to edit, move, or delete cards and verify the board updates.
+- [x] Request multiple changes in one message and verify each operation.
 - [x] Simulate service failure and verify the board remains unchanged and the UI reports an error.
 - [x] Reload and verify persisted conversation and board state behave as designed.
 
-Playwright chat coverage stubs the AI endpoints to test the UI; a real-provider browser workflow remains unverified.
+Playwright chat coverage stubs the AI endpoints. Real-provider browser runs compared the UI with persisted state after each request:
+
+- Configured model (`nvidia/nemotron-3-ultra-550b-a55b:free`): create, edit, move, and history use passed. The one multi-change request failed with `404 Card not found` and rolled back; the cause was not captured and 16 later API repeats, split between two message orders, succeeded. Delete passed through the API only.
+- `nvidia/nemotron-3.5-super-vl:free`, swapped in only inside a temporary test container: create, edit, move, delete, three-change batch, history use, and persistence across a container restart passed in both of two runs.
+
+The multi-change and end-to-end items were closed with the second model. They show that the application handles these workflows, not that the configured model is reliable.
 
 ### Success criteria
 
 - [x] The sidebar supports complete user-to-AI conversation.
-- [ ] AI board updates appear automatically and match persisted backend state through a real provider workflow.
+- [x] AI board updates appear automatically and match persisted backend state through a real provider workflow.
 - [x] Chat and board failures are visible, recoverable, and do not corrupt board data.
 - [x] Tests cover important frontend chat behavior; coverage is used as a diagnostic rather than a release threshold.
 
 ## MVP release checklist
 
 - [x] Docker build succeeds with no missing runtime dependencies.
-- [ ] Start and stop scripts work on Mac, Windows, and Linux where available.
-- [ ] Sign-in, Kanban operations, persistence, and AI chat work end to end.
-- [ ] Review unit coverage and address meaningful untested risks; do not add tests solely to meet a percentage.
+- [x] Start and stop scripts work on Mac, Windows, and Linux where available.
+- [x] Sign-in, Kanban operations, persistence, and AI chat work end to end.
+- [x] Review unit coverage and address meaningful untested risks; do not add tests solely to meet a percentage.
 - [x] Robust integration tests pass against the containerized application.
 - [x] SQLite data persists across container restarts.
 - [x] No API key or secret is exposed in source, logs, browser responses, or test output.
-- [ ] Documentation and README setup instructions are concise and accurate.
+- [x] Documentation and README setup instructions are concise and accurate.
+
+Scripts were run in PowerShell, Command Prompt, Git Bash, and a Linux container; no Mac was available. Sign-in, Kanban operations, and persistence passed end to end; AI chat passed with the substitute model described in Part 10.

@@ -99,7 +99,7 @@ export const AIChatSidebar = ({ onSend }: AIChatSidebarProps) => {
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
         {history.length === 0 && !pending && (
           <p className="rounded-2xl bg-[var(--surface)] px-4 py-3 text-sm text-[var(--gray-text)]">
-            Start with a request like "Create a backlog card for design review."
+            Start with a request like &quot;Create a backlog card for design review.&quot;
           </p>
         )}
         {history.map((message, index) => (

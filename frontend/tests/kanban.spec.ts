@@ -101,7 +101,7 @@ const restoreBoard = async (page: Page) => {
   if (!snapshotBoard) return;
 
   await page.evaluate(async (savedBoard) => {
-    let session = await fetch("/api/auth/me");
+    const session = await fetch("/api/auth/me");
     if (!session.ok) {
       await fetch("/api/auth/login", {
         method: "POST",
@@ -356,7 +356,9 @@ test.describe("signed-in board", () => {
     await page.getByRole("button", { name: "Send" }).click();
 
     await expect(
-      page.getByText("OpenRouter is not configured", { exact: true })
+      page
+        .getByLabel("AI assistant")
+        .getByText("OpenRouter is not configured", { exact: true })
     ).toBeVisible();
     await expect(page.locator('[data-testid^="card-"]')).toHaveCount(0);
     await expect(page.getByText("Thinking...")).toHaveCount(0);

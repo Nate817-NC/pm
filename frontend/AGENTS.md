@@ -2,9 +2,7 @@
 
 ## Overview
 
-The frontend is a Next.js 16 application using React 19 and TypeScript. It is currently a static, client-side Kanban demo in `frontend/src/`.
-
-The intended end state is a static export served by FastAPI. The frontend should not depend on a separate Next.js server.
+The frontend is a Next.js 16 application using React 19 and TypeScript. It is built as a static export served by FastAPI and uses the backend API; it does not depend on a separate Next.js server.
 
 ## Commands
 
@@ -19,24 +17,25 @@ The intended end state is a static export served by FastAPI. The frontend should
 
 ## Source layout
 
-- `src/app/page.tsx` is the root route and renders `KanbanBoard`.
+- `src/app/page.tsx` is the root route and renders `AuthGate`.
 - `src/components/AuthGate.tsx` checks the backend session and gates the board behind sign-in.
 - `src/lib/boardApi.ts` validates backend board responses and sends board mutations.
 - `src/lib/kanbanStorage.ts` reads the interim browser-saved board for one-time migration only.
 - `src/app/layout.tsx` defines metadata and the two Next font variables.
 - `src/app/globals.css` contains Tailwind imports and the shared color and surface CSS variables.
 - `src/components/KanbanBoard.tsx` owns the current board state and drag-and-drop behavior.
+- `src/components/AIChatSidebar.tsx` renders the AI conversation and message form.
 - `src/components/KanbanColumn.tsx` renders a fixed column, column title, card list, and add-card form.
 - `src/components/KanbanCard.tsx` renders sortable, editable state and card deletion controls.
 - `src/components/KanbanCardPreview.tsx` renders the drag overlay.
 - `src/components/NewCardForm.tsx` renders the add-card form.
-- `src/lib/kanban.ts` contains board types, demo data, card IDs, and card movement logic.
+- `src/lib/kanban.ts` contains board types and card movement logic.
 - `src/components/*.test.tsx` and `src/lib/*.test.ts` contain Vitest component and logic tests.
 - `tests/kanban.spec.ts` contains Playwright browser tests.
 
 ## Existing behavior
 
-- The demo has exactly five fixed columns: Backlog, Discovery, In Progress, Review, and Done.
+- The board has exactly five fixed columns: Backlog, Discovery, In Progress, Review, and Done.
 - Column titles are editable inputs.
 - Cards can be created, deleted, reordered within a column, and moved between columns with dnd-kit.
 - Card title and details are stored in `BoardData.cards`; column order and membership are stored in `Column.cardIds`.
@@ -63,5 +62,5 @@ The intended end state is a static export served by FastAPI. The frontend should
 - Add focused unit/component tests for meaningful state transitions, validation, and failure states.
 - Treat 80% coverage as a useful target when sensible, not a gate. Do not add low-value tests solely to reach a percentage.
 - Playwright tests should cover complete browser workflows against the running application.
-- Integration tests should include sign-in, board persistence, API failures, and AI-assisted board updates when those parts are implemented.
+- Integration tests should include sign-in, board persistence, API failures, and AI-assisted board updates.
 - Run at least `npm run test:unit`, `npm run test:e2e`, and `npm run build` before marking a frontend part complete.

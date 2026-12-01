@@ -19,7 +19,8 @@ The application serves the static frontend and handles MVP sign-in through signe
 - `app.py` creates the FastAPI application and registers routes.
 - `database.py` initializes the SQLite schema, seeds the MVP board, and opens connections.
 - `require_user` in `app.py` validates the signed-in user for authenticated routes.
-- `static/index.html` is the current static page.
+- `openrouter.py` is the OpenRouter client.
+- `static/index.html` is a placeholder that the Docker build replaces with the frontend export.
 - `test_app.py` contains backend HTTP, route, and persistence tests.
 
 ## Implementation conventions

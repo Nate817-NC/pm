@@ -212,4 +212,70 @@ describe("KanbanBoard", () => {
     expect(await screen.findByTestId("column-backlog")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("applies the board returned by AI chat", async () => {
+    const aiBoard = makeBoard([
+      {
+        id: "ai-card",
+        column_id: "column-review",
+        title: "AI card",
+        details: "",
+        position: 0,
+      },
+    ]);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ history: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          message: "Added it.",
+          updates_applied: 1,
+          board: aiBoard,
+          history: [
+            { role: "user", content: "Add a card" },
+            { role: "assistant", content: "Added it." },
+          ],
+        })
+      );
+    await renderBoard(fetchMock);
+
+    await userEvent.type(screen.getByLabelText("Message"), "Add a card");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(
+      await within(screen.getByTestId("column-review")).findByText("AI card")
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Added it.")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the board usable after AI chat fails", async () => {
+    const renamedBoard = makeBoard();
+    renamedBoard.columns[0].title = "Planning";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ history: [] }))
+      .mockResolvedValueOnce(
+        jsonResponse({ detail: "OpenRouter request timed out" }, 504)
+      )
+      .mockResolvedValueOnce(jsonResponse(makeBoard()))
+      .mockResolvedValueOnce(jsonResponse({ id: "column-backlog" }))
+      .mockResolvedValueOnce(jsonResponse(renamedBoard));
+    await renderBoard(fetchMock);
+
+    await userEvent.type(screen.getByLabelText("Message"), "Add a card");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const alerts = await screen.findAllByText("OpenRouter request timed out");
+    expect(alerts.length).toBeGreaterThan(0);
+
+    const input = within(screen.getByTestId("column-backlog")).getByLabelText(
+      "Column title"
+    );
+    await userEvent.clear(input);
+    await userEvent.type(input, "Planning");
+    fireEvent.blur(input);
+    expect(await screen.findByDisplayValue("Planning")).toBeInTheDocument();
+  });
 });
