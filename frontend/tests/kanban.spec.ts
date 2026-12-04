@@ -211,7 +211,13 @@ test.describe("signed-in board", () => {
     await addCard(page, "backlog", "Persistent API card");
     const titleInput = page.getByTestId("column-backlog").getByLabel("Column title");
     await titleInput.fill("Saved Backlog");
+    const renamed = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        response.url().includes("/api/board/columns/")
+    );
     await titleInput.press("Enter");
+    await renamed;
 
     await page.reload();
     await expect(page.getByTestId("column-backlog").getByText("Persistent API card")).toBeVisible();
