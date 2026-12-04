@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -696,7 +697,9 @@ def test_ai_chat_text_only_persists_history(
     ]
     messages = captured["messages"]
     assert isinstance(messages, list)
-    assert "Current board JSON:" in messages[1]["content"]
+    assert messages[0]["role"] == "system"
+    assert "Current board JSON:" in messages[0]["content"]
+    assert messages[-1] == {"role": "user", "content": "Hello"}
     assert captured["model"] == "nvidia/nemotron-3.5-super-vl:free"
     assert captured["timeout"] == 30
     assert isinstance(captured["schema"], dict)
@@ -759,7 +762,7 @@ def test_ai_chat_applies_mixed_updates_atomically(
         json={"message": "Create and update cards"},
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 502
     after_failure = client.get("/api/board").json()
     assert [
         {
@@ -902,6 +905,7 @@ def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
             "operation": "create",
             "column_id": target_id,
             "title": "Unauthorized card",
+            "details": "",
         }
     elif operation == "move":
         update = {
@@ -917,6 +921,7 @@ def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
             "operation": "edit",
             "card_id": target_id,
             "title": "Unauthorized edit",
+            "details": None,
         }
 
     class UnauthorizedUpdateService:
@@ -934,7 +939,10 @@ def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
 
     response = client.post("/api/ai/chat", json={"message": "Change a card"})
 
-    assert response.status_code == 404
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "The AI proposed an invalid board change; nothing was changed."
+    )
     assert client.get("/api/board").json() == board_before
     assert client.get("/api/ai/chat/history").json() == {"history": []}
 
@@ -1257,7 +1265,7 @@ def test_ai_chat_reorders_within_column_and_rejects_invalid_positions(
     assert [card["position"] for card in cards] == [0, 1, 2]
 
     for column_id, position in ((backlog_id, 3), (review_id, 1)):
-        assert move(column_id, position).status_code == 422
+        assert move(column_id, position).status_code == 502
     assert client.get("/api/board").json() == moved.json()["board"]
     history = client.get("/api/ai/chat/history").json()["history"]
     assert history == moved.json()["history"]
@@ -1341,3 +1349,43 @@ def test_openrouter_structured_missing_key(
         OpenRouterService("test/model", 30).ask_structured([], {})
 
     assert raised.value.status_code == 503
+
+
+def test_ai_response_schema_is_strict_mode_compatible() -> None:
+    schema = app_module.StructuredAIResponse.model_json_schema()
+    objects = [schema, *schema["$defs"].values()]
+    for definition in objects:
+        assert definition["additionalProperties"] is False
+        assert sorted(definition["required"]) == sorted(definition["properties"])
+    assert "default" not in json.dumps(schema)
+
+
+def test_ai_chat_edit_with_null_field_keeps_existing_value(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    backlog_id = client.get("/api/board").json()["columns"][0]["id"]
+    card = client.post(
+        f"/api/board/columns/{backlog_id}/cards",
+        json={"title": "Keep title", "details": "Old details"},
+    ).json()
+    monkeypatch.setattr(
+        app_module,
+        "OpenRouterService",
+        structured_service({
+            "message": "Edited",
+            "updates": [{
+                "operation": "edit",
+                "card_id": card["id"],
+                "title": None,
+                "details": "New details",
+            }],
+        }),
+    )
+
+    response = client.post("/api/ai/chat", json={"message": "Edit details"})
+
+    assert response.status_code == 200
+    edited = response.json()["board"]["columns"][0]["cards"][0]
+    assert (edited["title"], edited["details"]) == ("Keep title", "New details")

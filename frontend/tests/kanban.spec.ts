@@ -207,6 +207,25 @@ test.describe("signed-in board", () => {
     await dragCardTo(page, "Move me", "review");
   });
 
+  test("moves a card with the keyboard", async ({ page }) => {
+    await addCard(page, "backlog", "Keyboard card");
+    const card = page.locator('[data-testid^="card-"]').filter({
+      hasText: "Keyboard card",
+    });
+    const cardId = (await card.getAttribute("data-testid"))?.slice("card-".length);
+    const announcement = page.locator('[id^="DndLiveRegion"]');
+    await card.getByRole("button", { name: "Move Keyboard card" }).focus();
+    await page.keyboard.press("Space");
+    await expect(announcement).toContainText(`Draggable item ${cardId}`);
+    await page.keyboard.press("ArrowRight");
+    await expect(announcement).not.toContainText(`droppable area ${cardId}`);
+    await page.keyboard.press("Space");
+    await expect(announcement).toContainText("was dropped");
+    await expect(
+      page.getByTestId("column-discovery").getByText("Keyboard card", { exact: true })
+    ).toBeVisible();
+  });
+
   test("keeps changes after reload and sign-out", async ({ page }) => {
     await addCard(page, "backlog", "Persistent API card");
     const titleInput = page.getByTestId("column-backlog").getByLabel("Column title");

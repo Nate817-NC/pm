@@ -36,7 +36,8 @@ Frontend (run from `frontend/`):
 - `next dev` has no API proxy, so the app cannot sign in on port 3000. Playwright defaults to that port; always set `PM_BASE_URL`.
 - The signed-in E2E tests delete all cards on the target board, then recreate them afterward with new IDs. An interrupted run can lose board data.
 - `backend/static/index.html` is a scaffold placeholder that the Docker build overwrites with the Next.js export. Outside Docker, `uv run uvicorn` serves the placeholder and `test_root_serves_static_page` fails because it expects the real export.
-- `uv.lock` is not checked in, so the image resolves Python dependencies at build time.
+- `uv.lock` is checked in and the image installs with `uv sync --frozen`. After changing `pyproject.toml`, run `uv lock` and commit the lockfile.
+- Without `SESSION_SECRET` in `.env`, the server generates a random session key at startup, so a restart signs everyone out.
 
 ## Architecture
 
@@ -48,12 +49,12 @@ One container: the Dockerfile builds the Next.js static export and copies it int
 - Each authenticated route calls `require_user(request)` explicitly (it is not a dependency), then scopes through `get_user_board`, `get_owned_column`, and `get_owned_card`.
 - Mutations run in `with connection:` plus `BEGIN IMMEDIATE`; raising `HTTPException` inside the block rolls back.
 - Card positions are contiguous from 0 and `UNIQUE (column_id, position)`. Moves first shift affected rows by an offset to avoid collisions, then renumber.
-- Card logic exists twice: in the HTTP routes and in `apply_ai_update` for AI updates. Keep both in sync when changing card behavior.
+- Card mutations live in shared helpers (`insert_card`, `update_card`, `remove_card`, `relocate_card`) used by both the HTTP routes and `apply_ai_update`. Each verifies board ownership; callers provide the transaction.
 - Schema changes are forward-only migrations in `initialize_database`: bump `SCHEMA_VERSION`, which is stored in `PRAGMA user_version`, and update the docs in `docs/`.
 
 ### AI chat
 
-`POST /api/ai/chat` sends a system prompt, the full board JSON, the last 30 stored messages, and the new message to OpenRouter, using the JSON schema of `StructuredAIResponse` as the response format. The reply is validated, then all updates and both chat messages are written in one transaction; any failure changes nothing. The response includes the refreshed board and full history.
+`POST /api/ai/chat` sends a system prompt, the full board JSON, the last 30 stored messages, and the new message to OpenRouter, using the JSON schema of `StructuredAIResponse` as a strict response format (every property required, no defaults; edit fields are nullable). The board JSON is part of the system message. The reply is validated, then all updates and both chat messages are written in one transaction; any failure changes nothing, and an update with an unknown ID or bad position returns 502. The response includes the refreshed board and full history.
 
 ### Frontend
 

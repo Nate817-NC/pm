@@ -2,7 +2,7 @@
 
 ## Run locally
 
-Requires Docker and a `.env` file in the project root containing `OPENROUTER_API_KEY=<key>`.
+Requires Docker and a `.env` file in the project root containing `OPENROUTER_API_KEY=<key>`. Optionally add `SESSION_SECRET=<random string>` so sign-ins survive restarts.
 
 Windows PowerShell:
 
