@@ -4,12 +4,12 @@ import {
   deleteCard,
   editCard,
   getBoard,
-  importLegacyBoard,
   moveCard,
   parseBoardResponse,
   renameColumn,
   getChatHistory,
   sendChatMessage,
+  columnKeys,
 } from "@/lib/boardApi";
 
 const makeResponse = (body: unknown, status = 200) =>
@@ -22,7 +22,7 @@ const makeResponse = (body: unknown, status = 200) =>
 const emptyBoardResponse = () => ({
   id: "board-1",
   title: "My Board",
-  columns: ["backlog", "discovery", "progress", "review", "done"].map(
+  columns: columnKeys.map(
     (column_key, position) => ({
       id: `column-${position}`,
       column_key,
@@ -96,15 +96,6 @@ describe("boardApi", () => {
     await editCard("card-1", "Edited", "Updated details");
     await deleteCard("card-1");
     await moveCard("card-1", "column-3", 2);
-    await importLegacyBoard({
-      columns: [
-        { column_key: "backlog", title: "Backlog", cards: [] },
-        { column_key: "discovery", title: "Discovery", cards: [] },
-        { column_key: "progress", title: "Progress", cards: [] },
-        { column_key: "review", title: "Review", cards: [] },
-        { column_key: "done", title: "Done", cards: [] },
-      ],
-    });
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/api/board",
@@ -113,7 +104,6 @@ describe("boardApi", () => {
       "/api/board/cards/card-1",
       "/api/board/cards/card-1",
       "/api/board/cards/card-1/position",
-      "/api/board/import",
     ]);
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
       method: "PATCH",

@@ -56,7 +56,6 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
         "transition-all duration-150",
         isDragging && "opacity-60 shadow-[0_18px_32px_rgba(3,33,71,0.16)]"
       )}
-      {...attributes}
       data-testid={`card-${card.id}`}
     >
       {isEditing ? (
@@ -109,7 +108,11 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
           <div className="grid grid-cols-3 items-center gap-1 border-t border-[var(--stroke)] pt-3">
             <button
               type="button"
-              onClick={() => setIsEditing(true)}
+              onClick={() => {
+                setTitle(card.title);
+                setDetails(card.details);
+                setIsEditing(true);
+              }}
               className="w-full rounded-full border border-transparent px-2 py-2 text-xs font-semibold text-[var(--primary-blue)] hover:border-[var(--stroke)]"
               aria-label={`Edit ${card.title}`}
             >
@@ -126,6 +129,7 @@ export const KanbanCard = ({ card, onEdit, onDelete }: KanbanCardProps) => {
             </button>
             <button
               type="button"
+              {...attributes}
               {...listeners}
               className="w-full cursor-grab rounded-full border border-[var(--stroke)] px-2 py-2 text-xs font-semibold text-[var(--gray-text)]"
               aria-label={`Move ${card.title}`}

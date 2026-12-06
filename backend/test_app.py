@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -27,14 +28,7 @@ def test_root_serves_static_page() -> None:
     response = TestClient(app).get("/")
 
     assert response.status_code == 200
-    assert "Kanban Studio" in response.text
-
-
-def test_hello_endpoint(client: TestClient) -> None:
-    response = client.get("/api/hello")
-
-    assert response.status_code == 200
-    assert response.json() == {"message": "Hello from the FastAPI backend"}
+    assert response.headers["content-type"].startswith("text/html")
 
 
 def test_health_endpoint(client: TestClient) -> None:
@@ -85,122 +79,6 @@ def test_database_enforces_foreign_keys(database_path: Path) -> None:
                 )
         finally:
             connection.close()
-
-
-def test_legacy_board_import_preserves_saved_data(client: TestClient) -> None:
-    client.post("/api/auth/login", json={"username": "user", "password": "password"})
-    columns = [
-        {
-            "column_key": column_key,
-            "title": f"Saved {title}",
-            "cards": (
-                [{"id": "legacy-card", "title": "Saved card", "details": "Notes"}]
-                if column_key == "backlog"
-                else []
-            ),
-        }
-        for column_key, title in FIXED_COLUMNS
-    ]
-
-    imported = client.post("/api/board/import", json={"columns": columns})
-    board = client.get("/api/board").json()
-
-    assert imported.status_code == 201
-    assert board["columns"][0]["title"] == "Saved Backlog"
-    assert board["columns"][0]["cards"][0]["id"] == "legacy-card"
-    assert board["columns"][0]["cards"][0]["details"] == "Notes"
-
-
-def test_legacy_import_rejects_nonempty_board_and_duplicate_ids(
-    client: TestClient,
-) -> None:
-    client.post("/api/auth/login", json={"username": "user", "password": "password"})
-    board = client.get("/api/board").json()
-    card = client.post(
-        f"/api/board/columns/{board['columns'][0]['id']}/cards",
-        json={"title": "Existing card"},
-    ).json()
-    valid_columns = [
-        {"column_key": key, "title": title, "cards": []}
-        for key, title in FIXED_COLUMNS
-    ]
-
-    nonempty = client.post(
-        "/api/board/import",
-        json={"columns": valid_columns},
-    )
-    duplicate_columns = [
-        {
-            "column_key": key,
-            "title": title,
-            "cards": (
-                [{"id": "duplicate", "title": "Card", "details": ""}]
-                if key in ("backlog", "review")
-                else []
-            ),
-        }
-        for key, title in FIXED_COLUMNS
-    ]
-    duplicate = client.post(
-        "/api/board/import",
-        json={"columns": duplicate_columns},
-    )
-
-    assert nonempty.status_code == 409
-    assert duplicate.status_code == 422
-    assert client.get("/api/board").json()["columns"][0]["cards"][0]["id"] == card["id"]
-
-
-def test_legacy_import_rolls_back_on_card_id_collision(
-    client: TestClient, database_path: Path
-) -> None:
-    client.post("/api/auth/login", json={"username": "user", "password": "password"})
-    connection = connect_database(database_path)
-    try:
-        connection.execute(
-            "INSERT INTO users (id, username) VALUES ('other-user', 'other')"
-        )
-        connection.execute(
-            "INSERT INTO boards (id, user_id) VALUES ('other-board', 'other-user')"
-        )
-        connection.execute(
-            """
-            INSERT INTO board_columns (id, board_id, column_key, position, title)
-            VALUES ('other-column', 'other-board', 'backlog', 0, 'Backlog')
-            """
-        )
-        connection.execute(
-            """
-            INSERT INTO cards (id, column_id, title, position)
-            VALUES ('conflicting-id', 'other-column', 'Other card', 0)
-            """
-        )
-        connection.commit()
-    finally:
-        connection.close()
-
-    columns = [
-        {
-            "column_key": key,
-            "title": f"Imported {title}",
-            "cards": (
-                [{"id": "new-legacy-id", "title": "First", "details": ""}]
-                if key == "backlog"
-                else (
-                    [{"id": "conflicting-id", "title": "Collision", "details": ""}]
-                    if key == "review"
-                    else []
-                )
-            ),
-        }
-        for key, title in FIXED_COLUMNS
-    ]
-    response = client.post("/api/board/import", json={"columns": columns})
-    board = client.get("/api/board").json()
-
-    assert response.status_code == 409
-    assert board["columns"][0]["title"] == "Backlog"
-    assert board["columns"][0]["cards"] == []
 
 
 def test_login_rejects_invalid_credentials(client: TestClient) -> None:
@@ -523,139 +401,6 @@ def test_newer_schema_version_fails_startup(database_path: Path) -> None:
             pass
 
 
-def test_ai_connectivity_requires_authentication(client: TestClient) -> None:
-    response = client.post("/api/ai/connectivity")
-
-    assert response.status_code == 401
-
-
-def test_ai_connectivity_success(
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client.post("/api/auth/login", json={"username": "user", "password": "password"})
-
-    class SuccessfulService:
-        def __init__(self, model: str, timeout_seconds: float) -> None:
-            assert model == "nvidia/nemotron-3-ultra-550b-a55b:free"
-            assert timeout_seconds == 30
-
-        def ask(self, prompt: str) -> str:
-            assert prompt == "What is 2+2? Reply with only the answer."
-            return "4"
-
-    monkeypatch.setattr(app_module, "OpenRouterService", SuccessfulService)
-
-    response = client.post("/api/ai/connectivity")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "answer": "4",
-        "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
-    }
-
-
-def test_openrouter_request_and_success_parsing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
-    captured: dict[str, object] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
-        captured["authorization"] = request.headers["authorization"]
-        captured["body"] = request.read()
-        return httpx.Response(
-            200,
-            json={"choices": [{"message": {"content": "4"}}]},
-            request=request,
-        )
-
-    http_client = httpx.Client(transport=httpx.MockTransport(handler))
-    service = OpenRouterService(
-        model="test/model",
-        timeout_seconds=30,
-        client=http_client,
-    )
-
-    answer = service.ask("What is 2+2?")
-    http_client.close()
-
-    assert answer == "4"
-    assert captured["url"] == "https://openrouter.ai/api/v1/chat/completions"
-    assert captured["authorization"] == "Bearer test-secret"
-    assert b'"model":"test/model"' in captured["body"]
-
-
-def test_openrouter_missing_key_does_not_return_or_log_secrets(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setattr(
-        "backend.openrouter.ROOT_ENV_PATH",
-        tmp_path / "missing.env",
-    )
-
-    with pytest.raises(OpenRouterError) as raised:
-        OpenRouterService("test/model", 30).ask("Hello")
-
-    assert raised.value.status_code == 503
-    assert raised.value.detail == "OpenRouter is not configured"
-
-
-@pytest.mark.parametrize(
-    ("transport_response", "expected_status", "expected_detail"),
-    [
-        (
-            lambda request: httpx.Response(401, json={"error": "unauthorized"}, request=request),
-            502,
-            "OpenRouter rejected the request",
-        ),
-        (
-            lambda request: httpx.Response(200, json={"unexpected": True}, request=request),
-            502,
-            "OpenRouter returned an invalid response",
-        ),
-    ],
-)
-def test_openrouter_http_and_malformed_response_errors(
-    monkeypatch: pytest.MonkeyPatch,
-    transport_response: object,
-    expected_status: int,
-    expected_detail: str,
-) -> None:
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
-    http_client = httpx.Client(
-        transport=httpx.MockTransport(transport_response),
-    )
-
-    with pytest.raises(OpenRouterError) as raised:
-        OpenRouterService("test/model", 30, http_client).ask("Hello")
-    http_client.close()
-
-    assert raised.value.status_code == expected_status
-    assert raised.value.detail == expected_detail
-    assert "test-secret" not in str(raised.value)
-
-
-def test_openrouter_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-secret")
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out", request=request)
-
-    http_client = httpx.Client(transport=httpx.MockTransport(handler))
-
-    with pytest.raises(OpenRouterError) as raised:
-        OpenRouterService("test/model", 30, http_client).ask("Hello")
-    http_client.close()
-
-    assert raised.value.status_code == 504
-    assert raised.value.detail == "OpenRouter request timed out"
-    assert "test-secret" not in str(raised.value)
-
-
 def test_ai_chat_requires_authentication(client: TestClient) -> None:
     response = client.post("/api/ai/chat", json={"message": "Hello"})
 
@@ -696,8 +441,10 @@ def test_ai_chat_text_only_persists_history(
     ]
     messages = captured["messages"]
     assert isinstance(messages, list)
-    assert "Current board JSON:" in messages[1]["content"]
-    assert captured["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+    assert messages[0]["role"] == "system"
+    assert "Current board JSON:" in messages[0]["content"]
+    assert messages[-1] == {"role": "user", "content": "Hello"}
+    assert captured["model"] == "nvidia/nemotron-3.5-super-vl:free"
     assert captured["timeout"] == 30
     assert isinstance(captured["schema"], dict)
 
@@ -759,7 +506,7 @@ def test_ai_chat_applies_mixed_updates_atomically(
         json={"message": "Create and update cards"},
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 502
     after_failure = client.get("/api/board").json()
     assert [
         {
@@ -902,6 +649,7 @@ def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
             "operation": "create",
             "column_id": target_id,
             "title": "Unauthorized card",
+            "details": "",
         }
     elif operation == "move":
         update = {
@@ -917,6 +665,7 @@ def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
             "operation": "edit",
             "card_id": target_id,
             "title": "Unauthorized edit",
+            "details": None,
         }
 
     class UnauthorizedUpdateService:
@@ -934,7 +683,10 @@ def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
 
     response = client.post("/api/ai/chat", json={"message": "Change a card"})
 
-    assert response.status_code == 404
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "The AI proposed an invalid board change; nothing was changed."
+    )
     assert client.get("/api/board").json() == board_before
     assert client.get("/api/ai/chat/history").json() == {"history": []}
 
@@ -943,6 +695,7 @@ def test_ai_chat_rejects_unknown_and_other_users_ids_without_mutation(
     "structured_response",
     [
         {"message": " ", "updates": []},
+        {"message": "x" * 5001, "updates": []},
         {"message": "Invalid", "updates": [{"operation": "unsupported"}]},
         {
             "message": "Invalid",
@@ -1257,7 +1010,7 @@ def test_ai_chat_reorders_within_column_and_rejects_invalid_positions(
     assert [card["position"] for card in cards] == [0, 1, 2]
 
     for column_id, position in ((backlog_id, 3), (review_id, 1)):
-        assert move(column_id, position).status_code == 422
+        assert move(column_id, position).status_code == 502
     assert client.get("/api/board").json() == moved.json()["board"]
     history = client.get("/api/ai/chat/history").json()["history"]
     assert history == moved.json()["history"]
@@ -1302,6 +1055,7 @@ def test_openrouter_structured_response_errors(
 
     assert raised.value.status_code == 502
     assert raised.value.detail == expected_detail
+    assert "test-secret" not in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -1332,12 +1086,50 @@ def test_openrouter_structured_network_errors(
 
 def test_openrouter_structured_missing_key(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setattr("backend.openrouter.ROOT_ENV_PATH", tmp_path / "missing.env")
 
     with pytest.raises(OpenRouterError) as raised:
         OpenRouterService("test/model", 30).ask_structured([], {})
 
     assert raised.value.status_code == 503
+
+
+def test_ai_response_schema_is_strict_mode_compatible() -> None:
+    schema = app_module.StructuredAIResponse.model_json_schema()
+    objects = [schema, *schema["$defs"].values()]
+    for definition in objects:
+        assert definition["additionalProperties"] is False
+        assert sorted(definition["required"]) == sorted(definition["properties"])
+    assert "default" not in json.dumps(schema)
+
+
+def test_ai_chat_edit_with_null_field_keeps_existing_value(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client.post("/api/auth/login", json={"username": "user", "password": "password"})
+    backlog_id = client.get("/api/board").json()["columns"][0]["id"]
+    card = client.post(
+        f"/api/board/columns/{backlog_id}/cards",
+        json={"title": "Keep title", "details": "Old details"},
+    ).json()
+    monkeypatch.setattr(
+        app_module,
+        "OpenRouterService",
+        structured_service({
+            "message": "Edited",
+            "updates": [{
+                "operation": "edit",
+                "card_id": card["id"],
+                "title": None,
+                "details": "New details",
+            }],
+        }),
+    )
+
+    response = client.post("/api/ai/chat", json={"message": "Edit details"})
+
+    assert response.status_code == 200
+    edited = response.json()["board"]["columns"][0]["cards"][0]
+    assert (edited["title"], edited["details"]) == ("Keep title", "New details")

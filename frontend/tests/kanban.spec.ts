@@ -207,11 +207,36 @@ test.describe("signed-in board", () => {
     await dragCardTo(page, "Move me", "review");
   });
 
+  test("moves a card with the keyboard", async ({ page }) => {
+    await addCard(page, "backlog", "Keyboard card");
+    const card = page.locator('[data-testid^="card-"]').filter({
+      hasText: "Keyboard card",
+    });
+    const cardId = (await card.getAttribute("data-testid"))?.slice("card-".length);
+    const announcement = page.locator('[id^="DndLiveRegion"]');
+    await card.getByRole("button", { name: "Move Keyboard card" }).focus();
+    await page.keyboard.press("Space");
+    await expect(announcement).toContainText(`Draggable item ${cardId}`);
+    await page.keyboard.press("ArrowRight");
+    await expect(announcement).not.toContainText(`droppable area ${cardId}`);
+    await page.keyboard.press("Space");
+    await expect(announcement).toContainText("was dropped");
+    await expect(
+      page.getByTestId("column-discovery").getByText("Keyboard card", { exact: true })
+    ).toBeVisible();
+  });
+
   test("keeps changes after reload and sign-out", async ({ page }) => {
     await addCard(page, "backlog", "Persistent API card");
     const titleInput = page.getByTestId("column-backlog").getByLabel("Column title");
     await titleInput.fill("Saved Backlog");
+    const renamed = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        response.url().includes("/api/board/columns/")
+    );
     await titleInput.press("Enter");
+    await renamed;
 
     await page.reload();
     await expect(page.getByTestId("column-backlog").getByText("Persistent API card")).toBeVisible();
@@ -243,38 +268,6 @@ test.describe("signed-in board", () => {
     await expect(page.locator("main p[role='alert']")).toHaveCount(0);
     await backlog.getByRole("button", { name: /add card/i }).click();
     await expect(backlog.getByText("Retry card", { exact: true })).toBeVisible();
-  });
-
-  test("imports the previous browser-saved board once", async ({ page }) => {
-    await page.evaluate(() => {
-      localStorage.setItem(
-        "pm-kanban-board",
-        JSON.stringify({
-          columns: [
-            { id: "col-backlog", title: "Migrated backlog", cardIds: ["old-card"] },
-            { id: "col-discovery", title: "Discovery", cardIds: [] },
-            { id: "col-progress", title: "In Progress", cardIds: [] },
-            { id: "col-review", title: "Review", cardIds: [] },
-            { id: "col-done", title: "Done", cardIds: [] },
-          ],
-          cards: {
-            "old-card": {
-              id: "old-card",
-              title: "Browser-saved card",
-              details: "Imported once.",
-            },
-          },
-        })
-      );
-    });
-    await page.reload();
-
-    const backlog = page.getByTestId("column-backlog");
-    await expect(backlog.getByLabel("Column title")).toHaveValue("Migrated backlog");
-    await expect(backlog.getByText("Browser-saved card")).toBeVisible();
-    expect(
-      await page.evaluate(() => localStorage.getItem("pm-kanban-board"))
-    ).toBeNull();
   });
 
   test("sends chat messages and applies AI board responses", async ({ page }) => {

@@ -1,15 +1,17 @@
+import json
 import os
+import secrets
 import sqlite3
 import uuid
-import json
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -18,7 +20,6 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend.database import connect_database, initialize_database
@@ -36,8 +37,10 @@ CardDetails = Annotated[str, StringConstraints(max_length=5000)]
 ChatText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)
 ]
-CardId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+CardId = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
+OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 OPENROUTER_TIMEOUT_SECONDS = 30
 
 
@@ -65,33 +68,20 @@ class MoveCardRequest(BaseModel):
     position: int = Field(ge=0)
 
 
-class LegacyCardRequest(BaseModel):
-    id: CardId
-    title: BoardTitle
-    details: CardDetails
-
-
-class LegacyColumnRequest(BaseModel):
-    column_key: Literal["backlog", "discovery", "progress", "review", "done"]
-    title: BoardTitle
-    cards: list[LegacyCardRequest]
-
-
-class LegacyBoardImportRequest(BaseModel):
-    columns: list[LegacyColumnRequest] = Field(min_length=5, max_length=5)
-
-
 class AIChatRequest(BaseModel):
     message: ChatText
 
 
+# The AI response models are sent to the provider as a strict JSON schema:
+# every property is required and none has a default. Optional values are
+# expressed as required, nullable fields.
 class CreateCardUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     operation: Literal["create"]
     column_id: CardId
     title: BoardTitle
-    details: CardDetails = ""
+    details: CardDetails
 
 
 class EditCardUpdate(BaseModel):
@@ -99,8 +89,8 @@ class EditCardUpdate(BaseModel):
 
     operation: Literal["edit"]
     card_id: CardId
-    title: BoardTitle | None = None
-    details: CardDetails | None = None
+    title: BoardTitle | None
+    details: CardDetails | None
 
     @model_validator(mode="after")
     def require_edit_field(self) -> "EditCardUpdate":
@@ -136,11 +126,8 @@ AIUpdate = (
 class StructuredAIResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    message: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, min_length=1),
-    ]
-    updates: list[AIUpdate] = Field(default_factory=list)
+    message: ChatText
+    updates: list[AIUpdate]
 
 
 def get_connection(request: Request) -> Iterator[sqlite3.Connection]:
@@ -254,132 +241,132 @@ def get_board_response(
     }
 
 
+# Card mutations shared by the HTTP routes and AI updates. Callers run them
+# inside a transaction; each verifies that the IDs belong to the board.
+def column_card_ids(connection: sqlite3.Connection, column_id: str) -> list[str]:
+    rows = connection.execute(
+        "SELECT id FROM cards WHERE column_id = ? ORDER BY position",
+        (column_id,),
+    ).fetchall()
+    return [row["id"] for row in rows]
+
+
+def place_cards(
+    connection: sqlite3.Connection, column_id: str, card_ids: list[str]
+) -> None:
+    for position, card_id in enumerate(card_ids):
+        connection.execute(
+            "UPDATE cards SET column_id = ?, position = ? WHERE id = ?",
+            (column_id, position, card_id),
+        )
+
+
+def insert_card(
+    connection: sqlite3.Connection,
+    board_id: str,
+    column_id: str,
+    title: str,
+    details: str,
+) -> str:
+    get_owned_column(connection, board_id, column_id)
+    card_id = str(uuid.uuid4())
+    connection.execute(
+        """
+        INSERT INTO cards (id, column_id, title, details, position)
+        VALUES (?, ?, ?, ?,
+            (SELECT coalesce(max(position) + 1, 0) FROM cards WHERE column_id = ?))
+        """,
+        (card_id, column_id, title, details, column_id),
+    )
+    return card_id
+
+
+def update_card(
+    connection: sqlite3.Connection,
+    board_id: str,
+    card_id: str,
+    title: str,
+    details: str,
+) -> None:
+    get_owned_card(connection, board_id, card_id)
+    connection.execute(
+        """
+        UPDATE cards
+        SET title = ?, details = ?,
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = ?
+        """,
+        (title, details, card_id),
+    )
+
+
+def remove_card(connection: sqlite3.Connection, board_id: str, card_id: str) -> None:
+    card = get_owned_card(connection, board_id, card_id)
+    connection.execute("DELETE FROM cards WHERE id = ?", (card_id,))
+    place_cards(connection, card["column_id"], column_card_ids(connection, card["column_id"]))
+
+
+def relocate_card(
+    connection: sqlite3.Connection,
+    board_id: str,
+    card_id: str,
+    column_id: str,
+    position: int,
+) -> None:
+    card = get_owned_card(connection, board_id, card_id)
+    get_owned_column(connection, board_id, column_id)
+    source_column_id = card["column_id"]
+    source_ids = [
+        other_id
+        for other_id in column_card_ids(connection, source_column_id)
+        if other_id != card_id
+    ]
+    destination_ids = (
+        source_ids.copy()
+        if column_id == source_column_id
+        else column_card_ids(connection, column_id)
+    )
+    if position > len(destination_ids):
+        raise HTTPException(status_code=422, detail="Position is outside the column")
+    destination_ids.insert(position, card_id)
+
+    # Positions are unique per column, so first shift every affected card
+    # above any final position, then write the final 0..n-1 order.
+    offset = len(source_ids) + len(destination_ids) + 1
+    connection.execute(
+        "UPDATE cards SET position = position + ? WHERE column_id IN (?, ?)",
+        (offset, source_column_id, column_id),
+    )
+    if column_id != source_column_id:
+        place_cards(connection, source_column_id, source_ids)
+    place_cards(connection, column_id, destination_ids)
+
+
 def apply_ai_update(
     connection: sqlite3.Connection,
     board_id: str,
     update: AIUpdate,
 ) -> None:
-    if isinstance(update, CreateCardUpdate):
-        get_owned_column(connection, board_id, update.column_id)
-        position = connection.execute(
-            "SELECT coalesce(max(position) + 1, 0) FROM cards WHERE column_id = ?",
-            (update.column_id,),
-        ).fetchone()[0]
-        connection.execute(
-            """
-            INSERT INTO cards (id, column_id, title, details, position)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                str(uuid.uuid4()),
-                update.column_id,
-                update.title,
-                update.details,
-                position,
-            ),
-        )
-        return
-
-    if isinstance(update, EditCardUpdate):
-        card = get_owned_card(connection, board_id, update.card_id)
-        title = update.title if update.title is not None else card["title"]
-        details = update.details if update.details is not None else card["details"]
-        connection.execute(
-            """
-            UPDATE cards
-            SET title = ?, details = ?,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            WHERE id = ?
-            """,
-            (title, details, update.card_id),
-        )
-        return
-
-    if isinstance(update, DeleteCardUpdate):
-        card = get_owned_card(connection, board_id, update.card_id)
-        connection.execute("DELETE FROM cards WHERE id = ?", (update.card_id,))
-        remaining = connection.execute(
-            "SELECT id FROM cards WHERE column_id = ? ORDER BY position",
-            (card["column_id"],),
-        ).fetchall()
-        for position, remaining_card in enumerate(remaining):
-            connection.execute(
-                "UPDATE cards SET position = ? WHERE id = ?",
-                (position, remaining_card["id"]),
+    match update:
+        case CreateCardUpdate():
+            insert_card(
+                connection, board_id, update.column_id, update.title, update.details
             )
-        return
-
-    card = get_owned_card(connection, board_id, update.card_id)
-    get_owned_column(connection, board_id, update.column_id)
-    source_column_id = card["column_id"]
-    source_cards = connection.execute(
-        "SELECT id, position FROM cards WHERE column_id = ? ORDER BY position",
-        (source_column_id,),
-    ).fetchall()
-    source_order_ids = [
-        row["id"] for row in source_cards if row["id"] != update.card_id
-    ]
-    if source_column_id == update.column_id:
-        ordered_ids = source_order_ids.copy()
-        if update.position > len(ordered_ids):
-            raise HTTPException(status_code=422, detail="Position is outside the column")
-        ordered_ids.insert(update.position, update.card_id)
-        affected_ids = [row["id"] for row in source_cards]
-        affected_columns = (source_column_id,)
-    else:
-        destination_cards = connection.execute(
-            "SELECT id, position FROM cards WHERE column_id = ? ORDER BY position",
-            (update.column_id,),
-        ).fetchall()
-        if update.position > len(destination_cards):
-            raise HTTPException(status_code=422, detail="Position is outside the column")
-        ordered_ids = [row["id"] for row in destination_cards]
-        ordered_ids.insert(update.position, update.card_id)
-        affected_ids = [
-            row["id"] for row in (*source_cards, *destination_cards)
-        ]
-        affected_columns = (source_column_id, update.column_id)
-
-    highest_position = max(
-        (row["position"] for row in source_cards),
-        default=-1,
-    )
-    if source_column_id != update.column_id:
-        highest_position = max(
-            highest_position,
-            max(
-                (
-                    row["position"]
-                    for row in destination_cards
-                ),
-                default=-1,
-            ),
-        )
-    offset = highest_position + len(affected_ids) + 2
-    placeholders = ",".join("?" for _ in affected_columns)
-    connection.execute(
-        f"""
-        UPDATE cards SET position = position + ?
-        WHERE column_id IN ({placeholders})
-        """,
-        (offset, *affected_columns),
-    )
-    if source_column_id != update.column_id:
-        temporary_position = highest_position + offset + 1
-        connection.execute(
-            "UPDATE cards SET column_id = ?, position = ? WHERE id = ?",
-            (update.column_id, temporary_position, update.card_id),
-        )
-        for position, ordered_id in enumerate(source_order_ids):
-            connection.execute(
-                "UPDATE cards SET position = ? WHERE id = ?",
-                (position, ordered_id),
+        case EditCardUpdate():
+            card = get_owned_card(connection, board_id, update.card_id)
+            update_card(
+                connection,
+                board_id,
+                update.card_id,
+                card["title"] if update.title is None else update.title,
+                card["details"] if update.details is None else update.details,
             )
-    for position, ordered_id in enumerate(ordered_ids):
-        connection.execute(
-            "UPDATE cards SET position = ? WHERE id = ?",
-            (position, ordered_id),
-        )
+        case MoveCardUpdate():
+            relocate_card(
+                connection, board_id, update.card_id, update.column_id, update.position
+            )
+        case DeleteCardUpdate():
+            remove_card(connection, board_id, update.card_id)
 
 
 def create_app(database_path: Path | None = None) -> FastAPI:
@@ -396,7 +383,8 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     application = FastAPI(title="Project Management MVP", lifespan=lifespan)
     application.add_middleware(
         SessionMiddleware,
-        secret_key=os.getenv("SESSION_SECRET", "local-development-session-secret"),
+        # Without SESSION_SECRET, sessions last until the server restarts.
+        secret_key=os.getenv("SESSION_SECRET") or secrets.token_urlsafe(32),
         max_age=60 * 60 * 24 * 14,
         same_site="lax",
     )
@@ -428,30 +416,13 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         return {"username": require_user(request)}
 
     @application.post("/api/auth/logout")
-    def logout(request: Request, response: Response) -> dict[str, str]:
+    def logout(request: Request) -> dict[str, str]:
         request.session.clear()
-        response.delete_cookie("session")
         return {"status": "logged_out"}
-
-    @application.get("/api/hello")
-    def hello() -> dict[str, str]:
-        return {"message": "Hello from the FastAPI backend"}
 
     @application.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
-
-    @application.post("/api/ai/connectivity")
-    def ai_connectivity(request: Request) -> dict[str, str]:
-        require_user(request)
-        try:
-            answer = OpenRouterService(
-                model=OPENROUTER_MODEL,
-                timeout_seconds=OPENROUTER_TIMEOUT_SECONDS,
-            ).ask("What is 2+2? Reply with only the answer.")
-        except OpenRouterError as error:
-            raise HTTPException(status_code=error.status_code, detail=error.detail)
-        return {"answer": answer, "model": OPENROUTER_MODEL}
 
     @application.get("/api/board")
     def read_board(
@@ -459,119 +430,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         connection: sqlite3.Connection = Depends(get_connection),
     ) -> dict[str, object]:
         username = require_user(request)
-        board = get_user_board(connection, username)
-        columns = connection.execute(
-            """
-            SELECT id, column_key, position, title
-            FROM board_columns
-            WHERE board_id = ?
-            ORDER BY position
-            """,
-            (board["id"],),
-        ).fetchall()
-        board_columns = []
-        for column in columns:
-            cards = connection.execute(
-                """
-                SELECT id, column_id, title, details, position, created_at, updated_at
-                FROM cards
-                WHERE column_id = ?
-                ORDER BY position
-                """,
-                (column["id"],),
-            ).fetchall()
-            board_columns.append(
-                {
-                    **dict(column),
-                    "cards": [card_response(card) for card in cards],
-                }
-            )
-        return {
-            "id": board["id"],
-            "title": board["title"],
-            "columns": board_columns,
-        }
-
-    @application.post("/api/board/import", status_code=201)
-    def import_legacy_board(
-        body: LegacyBoardImportRequest,
-        request: Request,
-        connection: sqlite3.Connection = Depends(get_connection),
-    ) -> dict[str, str]:
-        username = require_user(request)
-        board = get_user_board(connection, username)
-        if [column.column_key for column in body.columns] != [
-            "backlog",
-            "discovery",
-            "progress",
-            "review",
-            "done",
-        ]:
-            raise HTTPException(
-                status_code=422,
-                detail="Legacy board columns are not in the fixed order",
-            )
-        card_ids = [
-            card.id for column in body.columns for card in column.cards
-        ]
-        if len(card_ids) != len(set(card_ids)):
-            raise HTTPException(status_code=422, detail="Duplicate legacy card IDs")
-
-        with connection:
-            connection.execute("BEGIN IMMEDIATE")
-            card_count = connection.execute(
-                """
-                SELECT count(*)
-                FROM cards
-                JOIN board_columns ON board_columns.id = cards.column_id
-                WHERE board_columns.board_id = ?
-                """,
-                (board["id"],),
-            ).fetchone()[0]
-            if card_count:
-                raise HTTPException(
-                    status_code=409, detail="Board already contains cards"
-                )
-
-            for column in body.columns:
-                stored_column = connection.execute(
-                    """
-                    SELECT id FROM board_columns
-                    WHERE board_id = ? AND column_key = ?
-                    """,
-                    (board["id"], column.column_key),
-                ).fetchone()
-                if stored_column is None:
-                    raise HTTPException(status_code=404, detail="Column not found")
-                for position, card in enumerate(column.cards):
-                    if connection.execute(
-                        "SELECT 1 FROM cards WHERE id = ?", (card.id,)
-                    ).fetchone():
-                        raise HTTPException(
-                            status_code=409, detail="Legacy card ID already exists"
-                        )
-                    connection.execute(
-                        """
-                        INSERT INTO cards (id, column_id, title, details, position)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                        (
-                            card.id,
-                            stored_column["id"],
-                            card.title,
-                            card.details,
-                            position,
-                        ),
-                    )
-                connection.execute(
-                    """
-                    UPDATE board_columns
-                    SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    WHERE id = ?
-                    """,
-                    (column.title, stored_column["id"]),
-                )
-        return {"status": "imported"}
+        return get_board_response(connection, get_user_board(connection, username))
 
     @application.patch("/api/board/columns/{column_id}")
     def rename_column(
@@ -604,20 +463,10 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     ) -> dict[str, object]:
         username = require_user(request)
         board = get_user_board(connection, username)
-        card_id = str(uuid.uuid4())
         with connection:
             connection.execute("BEGIN IMMEDIATE")
-            get_owned_column(connection, board["id"], column_id)
-            position = connection.execute(
-                "SELECT coalesce(max(position) + 1, 0) FROM cards WHERE column_id = ?",
-                (column_id,),
-            ).fetchone()[0]
-            connection.execute(
-                """
-                INSERT INTO cards (id, column_id, title, details, position)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (card_id, column_id, body.title, body.details, position),
+            card_id = insert_card(
+                connection, board["id"], column_id, body.title, body.details
             )
         return card_response(get_owned_card(connection, board["id"], card_id))
 
@@ -632,16 +481,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         board = get_user_board(connection, username)
         with connection:
             connection.execute("BEGIN IMMEDIATE")
-            get_owned_card(connection, board["id"], card_id)
-            connection.execute(
-                """
-                UPDATE cards
-                SET title = ?, details = ?,
-                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                WHERE id = ?
-                """,
-                (body.title, body.details, card_id),
-            )
+            update_card(connection, board["id"], card_id, body.title, body.details)
         return card_response(get_owned_card(connection, board["id"], card_id))
 
     @application.delete("/api/board/cards/{card_id}")
@@ -654,17 +494,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         board = get_user_board(connection, username)
         with connection:
             connection.execute("BEGIN IMMEDIATE")
-            card = get_owned_card(connection, board["id"], card_id)
-            connection.execute("DELETE FROM cards WHERE id = ?", (card_id,))
-            remaining_cards = connection.execute(
-                "SELECT id FROM cards WHERE column_id = ? ORDER BY position",
-                (card["column_id"],),
-            ).fetchall()
-            for position, remaining in enumerate(remaining_cards):
-                connection.execute(
-                    "UPDATE cards SET position = ? WHERE id = ?",
-                    (position, remaining["id"]),
-                )
+            remove_card(connection, board["id"], card_id)
         return {"status": "deleted"}
 
     @application.put("/api/board/cards/{card_id}/position")
@@ -678,73 +508,9 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         board = get_user_board(connection, username)
         with connection:
             connection.execute("BEGIN IMMEDIATE")
-            card = get_owned_card(connection, board["id"], card_id)
-            get_owned_column(connection, board["id"], body.column_id)
-            source_column_id = card["column_id"]
-            source_cards = connection.execute(
-                "SELECT id, position FROM cards WHERE column_id = ? ORDER BY position",
-                (source_column_id,),
-            ).fetchall()
-            source_order_ids = [row["id"] for row in source_cards if row["id"] != card_id]
-            if source_column_id == body.column_id:
-                ordered_ids = source_order_ids.copy()
-                if body.position > len(ordered_ids):
-                    raise HTTPException(
-                        status_code=422, detail="Position is outside the column"
-                    )
-                ordered_ids.insert(body.position, card_id)
-                affected_ids = [row["id"] for row in source_cards]
-                affected_columns = (source_column_id,)
-            else:
-                destination_cards = connection.execute(
-                    "SELECT id, position FROM cards WHERE column_id = ? ORDER BY position",
-                    (body.column_id,),
-                ).fetchall()
-                if body.position > len(destination_cards):
-                    raise HTTPException(
-                        status_code=422, detail="Position is outside the column"
-                    )
-                ordered_ids = [row["id"] for row in destination_cards]
-                ordered_ids.insert(body.position, card_id)
-                affected_ids = [
-                    row["id"] for row in (*source_cards, *destination_cards)
-                ]
-                affected_columns = (source_column_id, body.column_id)
-
-            highest_position = max(
-                (row["position"] for row in (*source_cards,)),
-                default=-1,
+            relocate_card(
+                connection, board["id"], card_id, body.column_id, body.position
             )
-            if source_column_id != body.column_id:
-                highest_position = max(
-                    highest_position,
-                    max((row["position"] for row in destination_cards), default=-1),
-                )
-            offset = highest_position + len(affected_ids) + 2
-            placeholders = ",".join("?" for _ in affected_columns)
-            connection.execute(
-                f"""
-                UPDATE cards SET position = position + ?
-                WHERE column_id IN ({placeholders})
-                """,
-                (offset, *affected_columns),
-            )
-            if source_column_id != body.column_id:
-                temporary_position = highest_position + offset + 1
-                connection.execute(
-                    "UPDATE cards SET column_id = ?, position = ? WHERE id = ?",
-                    (body.column_id, temporary_position, card_id),
-                )
-                for position, ordered_id in enumerate(source_order_ids):
-                    connection.execute(
-                        "UPDATE cards SET position = ? WHERE id = ?",
-                        (position, ordered_id),
-                    )
-            for position, ordered_id in enumerate(ordered_ids):
-                connection.execute(
-                    "UPDATE cards SET position = ? WHERE id = ?",
-                    (position, ordered_id),
-                )
         return card_response(get_owned_card(connection, board["id"], card_id))
 
     @application.post("/api/ai/chat")
@@ -782,13 +548,9 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                     "You manage a Kanban board. Return a JSON object with "
                     "'message' and 'updates'. Use only create, edit, move, and "
                     "delete operations. Do not rename or add columns. "
-                    "Use card and column IDs from the supplied board JSON."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    "Current board JSON:\n"
+                    "Use card and column IDs from the current board JSON. "
+                    "In an edit, set title or details to null to keep it "
+                    "unchanged.\n\nCurrent board JSON:\n"
                     + json.dumps(board_json, ensure_ascii=False)
                 ),
             },
@@ -816,7 +578,15 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
             board = get_user_board(connection, username)
-            conversation = connection.execute(
+            connection.execute(
+                """
+                INSERT INTO conversations (id, user_id)
+                SELECT ?, id FROM users WHERE username = ?
+                ON CONFLICT (user_id) DO NOTHING
+                """,
+                (str(uuid.uuid4()), username),
+            )
+            conversation_id = connection.execute(
                 """
                 SELECT conversations.id
                 FROM conversations
@@ -824,22 +594,19 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 WHERE users.username = ?
                 """,
                 (username,),
-            ).fetchone()
-            if conversation is None:
-                conversation_id = str(uuid.uuid4())
-                user_row = connection.execute(
-                    "SELECT id FROM users WHERE username = ?",
-                    (username,),
-                ).fetchone()
-                connection.execute(
-                    "INSERT INTO conversations (id, user_id) VALUES (?, ?)",
-                    (conversation_id, user_row["id"]),
-                )
-            else:
-                conversation_id = conversation["id"]
+            ).fetchone()["id"]
 
-            for update in structured.updates:
-                apply_ai_update(connection, board["id"], update)
+            try:
+                for update in structured.updates:
+                    apply_ai_update(connection, board["id"], update)
+            except HTTPException as error:
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        "The AI proposed an invalid board change; "
+                        "nothing was changed."
+                    ),
+                ) from error
 
             next_position = connection.execute(
                 "SELECT coalesce(max(position) + 1, 0) "
