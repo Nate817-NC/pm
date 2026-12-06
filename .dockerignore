@@ -6,3 +6,7 @@ frontend/.next
 frontend/test-results
 __pycache__
 *.pyc
+.env
+data
+frontend/out
+.pytest_cache

@@ -8,7 +8,7 @@ The application serves the static frontend and handles MVP sign-in through signe
 
 ## Commands
 
-- Run locally with uv: `uv run uvicorn backend.app:app --reload --port 8000`
+- Run locally with uv: `uv run --env-file .env uvicorn backend.app:app --reload --port 8000`
 - Run tests with uv: `uv run pytest`
 - Run coverage: `uv run pytest --cov=backend --cov-report=term-missing`
 - Start container: `scripts/start.ps1`, `scripts/start.bat`, or `scripts/start.sh`
@@ -30,7 +30,6 @@ The application serves the static frontend and handles MVP sign-in through signe
 - Use SQLite only for application persistence; use temporary databases for tests.
 - Use `DATABASE_PATH` to select the SQLite file; Docker Compose mounts `/data` on a named volume.
 - Keep each card mutation in a transaction and scope board data to the signed-in user.
-- `POST /api/board/import` is a one-time, empty-board-only import for interim browser-saved data.
 - Use uv for Python dependencies and Docker runtime commands.
 - Never log or return `OPENROUTER_API_KEY` or other secrets.
 - Preserve `/` as the application entry route.

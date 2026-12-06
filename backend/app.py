@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,7 +37,9 @@ CardDetails = Annotated[str, StringConstraints(max_length=5000)]
 ChatText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)
 ]
-CardId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+CardId = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
 OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 OPENROUTER_TIMEOUT_SECONDS = 30
 
@@ -64,22 +66,6 @@ class EditCardRequest(BaseModel):
 class MoveCardRequest(BaseModel):
     column_id: str
     position: int = Field(ge=0)
-
-
-class LegacyCardRequest(BaseModel):
-    id: CardId
-    title: BoardTitle
-    details: CardDetails
-
-
-class LegacyColumnRequest(BaseModel):
-    column_key: Literal["backlog", "discovery", "progress", "review", "done"]
-    title: BoardTitle
-    cards: list[LegacyCardRequest]
-
-
-class LegacyBoardImportRequest(BaseModel):
-    columns: list[LegacyColumnRequest] = Field(min_length=5, max_length=5)
 
 
 class AIChatRequest(BaseModel):
@@ -140,10 +126,7 @@ AIUpdate = (
 class StructuredAIResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    message: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, min_length=1),
-    ]
+    message: ChatText
     updates: list[AIUpdate]
 
 
@@ -433,30 +416,13 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         return {"username": require_user(request)}
 
     @application.post("/api/auth/logout")
-    def logout(request: Request, response: Response) -> dict[str, str]:
+    def logout(request: Request) -> dict[str, str]:
         request.session.clear()
-        response.delete_cookie("session")
         return {"status": "logged_out"}
-
-    @application.get("/api/hello")
-    def hello() -> dict[str, str]:
-        return {"message": "Hello from the FastAPI backend"}
 
     @application.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
-
-    @application.post("/api/ai/connectivity")
-    def ai_connectivity(request: Request) -> dict[str, str]:
-        require_user(request)
-        try:
-            answer = OpenRouterService(
-                model=OPENROUTER_MODEL,
-                timeout_seconds=OPENROUTER_TIMEOUT_SECONDS,
-            ).ask("What is 2+2? Reply with only the answer.")
-        except OpenRouterError as error:
-            raise HTTPException(status_code=error.status_code, detail=error.detail)
-        return {"answer": answer, "model": OPENROUTER_MODEL}
 
     @application.get("/api/board")
     def read_board(
@@ -465,87 +431,6 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     ) -> dict[str, object]:
         username = require_user(request)
         return get_board_response(connection, get_user_board(connection, username))
-
-    @application.post("/api/board/import", status_code=201)
-    def import_legacy_board(
-        body: LegacyBoardImportRequest,
-        request: Request,
-        connection: sqlite3.Connection = Depends(get_connection),
-    ) -> dict[str, str]:
-        username = require_user(request)
-        board = get_user_board(connection, username)
-        if [column.column_key for column in body.columns] != [
-            "backlog",
-            "discovery",
-            "progress",
-            "review",
-            "done",
-        ]:
-            raise HTTPException(
-                status_code=422,
-                detail="Legacy board columns are not in the fixed order",
-            )
-        card_ids = [
-            card.id for column in body.columns for card in column.cards
-        ]
-        if len(card_ids) != len(set(card_ids)):
-            raise HTTPException(status_code=422, detail="Duplicate legacy card IDs")
-
-        with connection:
-            connection.execute("BEGIN IMMEDIATE")
-            card_count = connection.execute(
-                """
-                SELECT count(*)
-                FROM cards
-                JOIN board_columns ON board_columns.id = cards.column_id
-                WHERE board_columns.board_id = ?
-                """,
-                (board["id"],),
-            ).fetchone()[0]
-            if card_count:
-                raise HTTPException(
-                    status_code=409, detail="Board already contains cards"
-                )
-
-            for column in body.columns:
-                stored_column = connection.execute(
-                    """
-                    SELECT id FROM board_columns
-                    WHERE board_id = ? AND column_key = ?
-                    """,
-                    (board["id"], column.column_key),
-                ).fetchone()
-                if stored_column is None:
-                    raise HTTPException(status_code=404, detail="Column not found")
-                for position, card in enumerate(column.cards):
-                    if connection.execute(
-                        "SELECT 1 FROM cards WHERE id = ?", (card.id,)
-                    ).fetchone():
-                        raise HTTPException(
-                            status_code=409, detail="Legacy card ID already exists"
-                        )
-                    connection.execute(
-                        """
-                        INSERT INTO cards (id, column_id, title, details, position)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                        (
-                            card.id,
-                            stored_column["id"],
-                            card.title,
-                            card.details,
-                            position,
-                        ),
-                    )
-                connection.execute(
-                    """
-                    UPDATE board_columns
-                    SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    WHERE id = ?
-                    """,
-                    (column.title, stored_column["id"]),
-                )
-        return {"status": "imported"}
 
     @application.patch("/api/board/columns/{column_id}")
     def rename_column(
@@ -693,7 +578,15 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
             board = get_user_board(connection, username)
-            conversation = connection.execute(
+            connection.execute(
+                """
+                INSERT INTO conversations (id, user_id)
+                SELECT ?, id FROM users WHERE username = ?
+                ON CONFLICT (user_id) DO NOTHING
+                """,
+                (str(uuid.uuid4()), username),
+            )
+            conversation_id = connection.execute(
                 """
                 SELECT conversations.id
                 FROM conversations
@@ -701,19 +594,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 WHERE users.username = ?
                 """,
                 (username,),
-            ).fetchone()
-            if conversation is None:
-                conversation_id = str(uuid.uuid4())
-                user_row = connection.execute(
-                    "SELECT id FROM users WHERE username = ?",
-                    (username,),
-                ).fetchone()
-                connection.execute(
-                    "INSERT INTO conversations (id, user_id) VALUES (?, ?)",
-                    (conversation_id, user_row["id"]),
-                )
-            else:
-                conversation_id = conversation["id"]
+            ).fetchone()["id"]
 
             try:
                 for update in structured.updates:

@@ -26,7 +26,7 @@ Open `http://localhost:8000`.
 
 Sign in with username `user` and password `password`.
 
-Board changes are saved in SQLite and persist across sign-out, reload, and container restarts. A previously browser-saved board is imported the first time it connects to the backend.
+Board changes are saved in SQLite and persist across sign-out, reload, and container restarts.
 
 ## Stop
 

@@ -10,6 +10,7 @@ FIXED_COLUMNS = (
     ("review", "Review"),
     ("done", "Done"),
 )
+COLUMN_KEYS = tuple(key for key, _title in FIXED_COLUMNS)
 
 CREATE_TABLES = (
     """
@@ -33,12 +34,12 @@ CREATE_TABLES = (
         DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )
     """,
-    """
+    f"""
     CREATE TABLE board_columns (
       id TEXT PRIMARY KEY NOT NULL,
       board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
       column_key TEXT NOT NULL
-        CHECK (column_key IN ('backlog', 'discovery', 'progress', 'review', 'done')),
+        CHECK (column_key IN ({", ".join(f"'{key}'" for key in COLUMN_KEYS)})),
       position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 4),
       title TEXT NOT NULL CHECK (length(trim(title)) > 0),
       created_at TEXT NOT NULL
@@ -93,7 +94,6 @@ CONVERSATION_TABLES = (
 
 
 def connect_database(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=5, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
@@ -102,6 +102,7 @@ def connect_database(path: Path) -> sqlite3.Connection:
 
 
 def initialize_database(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     connection = connect_database(path)
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]

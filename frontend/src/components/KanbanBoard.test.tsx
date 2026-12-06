@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { KanbanBoard } from "@/components/KanbanBoard";
+import { columnKeys } from "@/lib/boardApi";
 
 type TestCard = {
   id: string;
@@ -13,7 +14,7 @@ type TestCard = {
 const makeBoard = (cards: TestCard[] = []) => ({
   id: "board-1",
   title: "My Board",
-  columns: ["backlog", "discovery", "progress", "review", "done"].map(
+  columns: columnKeys.map(
     (column_key, position) => ({
       id: `column-${column_key}`,
       column_key,
@@ -267,8 +268,9 @@ describe("KanbanBoard", () => {
 
     await userEvent.type(screen.getByLabelText("Message"), "Add a card");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    const alerts = await screen.findAllByText("OpenRouter request timed out");
-    expect(alerts.length).toBeGreaterThan(0);
+    expect(
+      await screen.findAllByText("OpenRouter request timed out")
+    ).toHaveLength(1);
 
     const input = within(screen.getByTestId("column-backlog")).getByLabelText(
       "Column title"

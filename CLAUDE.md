@@ -19,7 +19,7 @@ Backend (run from the repository root):
 
 - All tests: `uv run pytest`
 - Single test: `uv run pytest backend/test_app.py -k test_health_endpoint`
-- Dev server: `uv run uvicorn backend.app:app --reload --port 8000`
+- Dev server: `uv run --env-file .env uvicorn backend.app:app --reload --port 8000` (the backend reads `OPENROUTER_API_KEY` only from the environment)
 
 Frontend (run from `frontend/`):
 
@@ -35,7 +35,7 @@ Frontend (run from `frontend/`):
 
 - `next dev` has no API proxy, so the app cannot sign in on port 3000. Playwright defaults to that port; always set `PM_BASE_URL`.
 - The signed-in E2E tests delete all cards on the target board, then recreate them afterward with new IDs. An interrupted run can lose board data.
-- `backend/static/index.html` is a scaffold placeholder that the Docker build overwrites with the Next.js export. Outside Docker, `uv run uvicorn` serves the placeholder and `test_root_serves_static_page` fails because it expects the real export.
+- `backend/static/index.html` is a scaffold placeholder that the Docker build overwrites with the Next.js export. Outside Docker, `uv run uvicorn` serves the placeholder.
 - `uv.lock` is checked in and the image installs with `uv sync --frozen`. After changing `pyproject.toml`, run `uv lock` and commit the lockfile.
 - Without `SESSION_SECRET` in `.env`, the server generates a random session key at startup, so a restart signs everyone out.
 
@@ -61,5 +61,4 @@ One container: the Dockerfile builds the Next.js static export and copies it int
 - `AuthGate` checks the session and renders `KanbanBoard`, which owns board state and renders `AIChatSidebar`.
 - The backend is authoritative; there are no optimistic updates. Every mutation goes through `enqueueMutation` in `KanbanBoard.tsx`, which serializes writes and refetches the board afterward. `handleAIChat` uses the same queue but takes the board from the chat response.
 - `lib/boardApi.ts` is the board and chat API boundary. `parseBoardResponse` strictly checks the five column keys in order and contiguous card positions, and flattens the nested response into `{ columns, cards }`. Changes to the board response shape must be made there too.
-- The five column keys are repeated in `boardApi.ts`, `database.py` (constant and SQL CHECK), and `app.py`. Columns have a UUID `id` and a stable `key`; test IDs use the key (`column-backlog`).
-- `lib/kanbanStorage.ts` is only a one-time import of boards from the earlier localStorage version.
+- The five column keys are defined in `FIXED_COLUMNS` in `database.py` (the SQL CHECK is built from it) and `columnKeys` in `boardApi.ts`. Columns have a UUID `id` and a stable `key`; test IDs use the key (`column-backlog`).

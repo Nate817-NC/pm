@@ -270,38 +270,6 @@ test.describe("signed-in board", () => {
     await expect(backlog.getByText("Retry card", { exact: true })).toBeVisible();
   });
 
-  test("imports the previous browser-saved board once", async ({ page }) => {
-    await page.evaluate(() => {
-      localStorage.setItem(
-        "pm-kanban-board",
-        JSON.stringify({
-          columns: [
-            { id: "col-backlog", title: "Migrated backlog", cardIds: ["old-card"] },
-            { id: "col-discovery", title: "Discovery", cardIds: [] },
-            { id: "col-progress", title: "In Progress", cardIds: [] },
-            { id: "col-review", title: "Review", cardIds: [] },
-            { id: "col-done", title: "Done", cardIds: [] },
-          ],
-          cards: {
-            "old-card": {
-              id: "old-card",
-              title: "Browser-saved card",
-              details: "Imported once.",
-            },
-          },
-        })
-      );
-    });
-    await page.reload();
-
-    const backlog = page.getByTestId("column-backlog");
-    await expect(backlog.getByLabel("Column title")).toHaveValue("Migrated backlog");
-    await expect(backlog.getByText("Browser-saved card")).toBeVisible();
-    expect(
-      await page.evaluate(() => localStorage.getItem("pm-kanban-board"))
-    ).toBeNull();
-  });
-
   test("sends chat messages and applies AI board responses", async ({ page }) => {
     const board = await page.evaluate(async () => {
       const response = await fetch("/api/board");

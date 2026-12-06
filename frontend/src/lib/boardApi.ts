@@ -1,7 +1,6 @@
 import type { BoardData, Card, Column } from "@/lib/kanban";
-import type { LegacyBoardImport } from "@/lib/kanbanStorage";
 
-const columnKeys = ["backlog", "discovery", "progress", "review", "done"] as const;
+export const columnKeys = ["backlog", "discovery", "progress", "review", "done"] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -222,10 +221,4 @@ export const moveCard = async (
     "PUT",
     { column_id: columnId, position }
   );
-};
-
-export const importLegacyBoard = async (
-  board: LegacyBoardImport
-): Promise<void> => {
-  await request("/api/board/import", "POST", board);
 };

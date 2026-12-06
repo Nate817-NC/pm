@@ -45,7 +45,6 @@ Every query or mutation must scope through the authenticated user's board. Knowi
 All board and AI routes require the signed-in session:
 
 - `GET /api/board`
-- `POST /api/board/import` for one-time migration of the interim browser-saved board to an empty backend board
 - `PATCH /api/board/columns/{column_id}` to rename a fixed column
 - `POST /api/board/columns/{column_id}/cards` to create a card
 - `PATCH /api/board/cards/{card_id}` to edit a card
@@ -53,7 +52,6 @@ All board and AI routes require the signed-in session:
 - `PUT /api/board/cards/{card_id}/position` with `column_id` and `position` to move or reorder a card
 - `POST /api/ai/chat` with `message` (up to 5000 characters) to chat and apply AI card updates
 - `GET /api/ai/chat/history` to read the conversation
-- `POST /api/ai/connectivity` to test the AI provider
 
 The board response contains ordered columns and each column's ordered cards. Validation, not-found, and unauthenticated responses are JSON.
 

@@ -25,17 +25,11 @@ import {
   deleteCard,
   editCard,
   getBoard,
-  importLegacyBoard,
   moveCard,
   renameColumn,
   sendChatMessage,
   type AIChatResult,
 } from "@/lib/boardApi";
-import {
-  clearLegacyBoard,
-  loadLegacyBoard,
-  toLegacyBoardImport,
-} from "@/lib/kanbanStorage";
 
 type BoardMutation = (board: BoardData) => Promise<void>;
 
@@ -43,9 +37,6 @@ const requestError = (error: unknown): string =>
   error instanceof BoardApiError
     ? error.message
     : "Unable to reach the board service. Please try again.";
-
-const hasCards = (board: BoardData): boolean =>
-  Object.keys(board.cards).length > 0;
 
 const pointerFirstCollision: CollisionDetection = (args) => {
   const pointerCollisions = pointerWithin(args);
@@ -69,43 +60,7 @@ export const KanbanBoard = ({ onLogout }: { onLogout: () => void }) => {
         const queuedMutations = mutationQueueRef.current;
         await queuedMutations;
         const version = mutationVersionRef.current;
-        let nextBoard = await getBoard();
-
-        let legacyBoard = null;
-        try {
-          legacyBoard = loadLegacyBoard(window.localStorage);
-        } catch {
-          setError("Could not read the previous browser-saved board.");
-        }
-
-        if (legacyBoard && !hasCards(nextBoard)) {
-          try {
-            await importLegacyBoard(toLegacyBoardImport(legacyBoard));
-            nextBoard = await getBoard();
-            try {
-              clearLegacyBoard(window.localStorage);
-            } catch {
-              setError("Board loaded, but the old browser copy could not be cleared.");
-            }
-          } catch (migrationError) {
-            if (
-              migrationError instanceof BoardApiError &&
-              migrationError.status === 409
-            ) {
-              const currentBoard = await getBoard();
-              if (hasCards(currentBoard)) {
-                nextBoard = currentBoard;
-              } else {
-                setError(`Could not import the saved browser board: ${requestError(migrationError)}`);
-              }
-            } else {
-              setError(
-                `Could not import the saved browser board: ${requestError(migrationError)}`
-              );
-            }
-          }
-        }
-
+        const nextBoard = await getBoard();
         if (
           version !== mutationVersionRef.current ||
           queuedMutations !== mutationQueueRef.current
@@ -181,14 +136,14 @@ export const KanbanBoard = ({ onLogout }: { onLogout: () => void }) => {
         setBoard(result.board);
         return result;
       } catch (chatError) {
-        const messageText = requestError(chatError);
-        setError(messageText);
         try {
           const current = await getBoard();
           boardRef.current = current;
           setBoard(current);
-        } catch {
-          setError(`${messageText} The board could not be refreshed; use Retry.`);
+        } catch (refreshError) {
+          setError(
+            `${requestError(refreshError)} The board could not be refreshed; use Retry.`
+          );
         }
         throw chatError;
       } finally {
@@ -350,6 +305,10 @@ export const KanbanBoard = ({ onLogout }: { onLogout: () => void }) => {
             <DndContext
               sensors={sensors}
               collisionDetection={pointerFirstCollision}
+              // dnd-kit's auto-scroll briefly pairs the board with a stale card-list
+              // rect when the drop target changes, which slides the board under the
+              // pointer and drops cards into the wrong column.
+              autoScroll={false}
               onDragStart={handleDragStart}
               onDragEnd={handleDragEnd}
             >

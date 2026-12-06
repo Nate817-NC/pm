@@ -24,7 +24,7 @@ Verification run during this review:
 
 ## Remediation status (2026-12-03)
 
-All High and Medium items are fixed. Low items are still open.
+All High and Medium items are fixed. Low items were fixed on 2026-12-04; see below.
 
 | Item | Fix |
 |---|---|
@@ -40,6 +40,22 @@ All High and Medium items are fixed. Low items are still open.
 | M8 | dnd-kit `attributes` are on the Move button, and `KeyboardSensor` is registered. A new E2E test covers moving a card with the keyboard. |
 
 Retest: backend 57 passed (only the known L8 placeholder test fails outside Docker). Frontend: 29 unit tests passed, lint and `tsc` clean. E2E: 13 of 13 passed against the rebuilt container, and the board data matched a backup taken before the run.
+
+## Low remediation (2026-12-04)
+
+| Item | Fix |
+|---|---|
+| L1 | Removed `/api/hello`, `/api/ai/connectivity`, `OpenRouterService.ask` and their tests. The secret-leak check moved to the structured error tests. |
+| L2 | The `.env` fallback parser is gone; the key comes only from the environment. Local runs use `uv run --env-file .env uvicorn ...`. |
+| L3 | Logout only clears the session. |
+| L4 | The SQL CHECK is built from `FIXED_COLUMNS`. `boardApi.ts` exports `columnKeys`, which the unit tests use. The backend `Literal` and order check went away with L6. |
+| L5 | Chat failures show only in the sidebar. The board banner appears only if the follow-up board refresh fails. |
+| L6 | Removed `kanbanStorage.ts`, `POST /api/board/import`, the `Legacy*` models, and the migration code in `loadBoard`, along with their tests. |
+| L7 | `frontend/test-results` and `playwright-report` are ignored and the committed file is removed. `.dockerignore` excludes `.env`, `data`, `frontend/out` and `.pytest_cache`. The duplicate dev `httpx` entry is removed and `uv.lock` is updated. The `httpx2` warning is still tracked. |
+| L8 | The test asserts only a 200 HTML response, so it passes outside Docker. |
+| L9 | `mkdir` runs in `initialize_database`. The conversation row is created with `INSERT ... ON CONFLICT DO NOTHING`. The AI `message` uses the 5000-character `ChatText` limit, with a test case. |
+
+Also fixed: the E2E drag test failed intermittently, sometimes dropping the card one column too far right. Cause: dnd-kit auto-scroll briefly used the source card list's rect for the board scroll container when the drop target changed from a card to a column, and scrolled the board under the pointer. Auto-scroll is now off (`autoScroll={false}`). Retest: drag test 15 of 15, full E2E 12 of 12 twice, backend 48 passed, frontend 25 unit tests passed.
 
 ## Actions
 

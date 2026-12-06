@@ -236,7 +236,7 @@
 
 - The backend is authoritative. The frontend does not optimistically replace board state; after a successful mutation it reloads the board, and after a failed mutation it attempts reconciliation while showing an error.
 - Serialize mutations within each browser instance so later operations use the most recently fetched board. Show pending status without blocking the board.
-- Read browser storage only to migrate a legacy board. Import it transactionally only when the backend board has no cards; if the backend already has cards, keep it authoritative and do not merge. Remove the legacy storage key after a successful import.
+- (Removed 2026-12-04 with the code review cleanup.) Read browser storage only to migrate a legacy board. Import it transactionally only when the backend board has no cards; if the backend already has cards, keep it authoritative and do not merge. Remove the legacy storage key after a successful import.
 
 ### Unit tests
 
@@ -268,9 +268,9 @@
 ### Checklist
 
 - [x] Add a backend OpenRouter client.
-- [x] Read `OPENROUTER_API_KEY` from the root `.env` file or container environment.
+- [x] Read `OPENROUTER_API_KEY` from the container environment. Local runs use `uv run --env-file .env`.
 - [x] Configure `nvidia/nemotron-3.5-super-vl:free` as the model (originally `nvidia/nemotron-3-ultra-550b-a55b:free`).
-- [x] Add a minimal authenticated AI endpoint for connectivity testing.
+- [x] Add a minimal authenticated AI endpoint for connectivity testing. (Removed 2026-12-04; `/api/ai/chat` covers it.)
 - [x] Define timeout and non-sensitive error handling.
 - [x] Do not log API keys or full secret-bearing configuration.
 

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AuthGate } from "@/components/AuthGate";
+import { columnKeys } from "@/lib/boardApi";
 
 const response = (status: number, body: unknown = {}) =>
   ({
@@ -12,7 +13,7 @@ const response = (status: number, body: unknown = {}) =>
 const emptyBoard = {
   id: "board-1",
   title: "My Board",
-  columns: ["backlog", "discovery", "progress", "review", "done"].map(
+  columns: columnKeys.map(
     (column_key, position) => ({
       id: `column-${position}`,
       column_key,
